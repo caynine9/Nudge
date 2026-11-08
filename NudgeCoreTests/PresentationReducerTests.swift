@@ -145,6 +145,24 @@ final class PresentationReducerTests: XCTestCase {
         XCTAssertEqual(returned.snapshot.pendingInteraction?.id, "question-1")
     }
 
+    func testResolvedPermissionDoesNotRestoreExpansionAfterPointerLeft() {
+        let reducer = PresentationReducer()
+        var state = PresentationState()
+        let working = snapshot(session: "s", turn: "t", phase: .toolUse)
+        state.snapshot = working
+        state.isExpanded = true
+        state.pointerInside = true
+
+        let exited = reducer.reduce(state, .pointerChanged(false)).state
+        let pending = snapshot(session: "s", turn: "t", phase: .waitingPermission)
+        let waiting = reducer.reduce(exited, .snapshotChanged(pending)).state
+        XCTAssertEqual(waiting.mode, .attention)
+
+        XCTAssertEqual(reducer.reduce(waiting, .snapshotChanged(working)).state.mode, .collapsed)
+        let reentered = reducer.reduce(waiting, .pointerChanged(true)).state
+        XCTAssertEqual(reducer.reduce(reentered, .snapshotChanged(working)).state.mode, .expanded)
+    }
+
     private func snapshot(session: String, turn: String, phase: SessionPhase, observedAt: Date = Date()) -> ActivitySnapshot {
         ActivitySnapshot(sessionID: session, turnID: turn, projectLabel: "Test", phase: phase,
                          currentTool: nil, activityLabel: phase.title, detail: phase.detail, observedAt: observedAt)

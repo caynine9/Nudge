@@ -204,6 +204,33 @@ final class WireAdapterTests: XCTestCase {
         XCTAssertFalse(afterStop.focused.phase.isAttention)
     }
 
+    func testPermissionClearsOnMatchingPostToolUseWithoutPreToolUse() async throws {
+        let monitor = CodexEventMonitor()
+        let adapter = CodexHookAdapter()
+        let origin = Date(timeIntervalSince1970: 1_700_000_400)
+        let permission = try adapter.envelope(from: attentionFixture("permission-request.json"),
+                                              expectedEvent: .permissionRequest, now: origin)
+        let waiting = await monitor.consume(permission, now: origin)
+        XCTAssertEqual(waiting.focused.phase, .waitingPermission)
+        XCTAssertNil(waiting.focused.pendingInteraction?.toolCallID)
+
+        let unrelated = makeEnvelope(.postToolUse, session: "other-chat", turn: permission.turnID,
+                                     at: origin.addingTimeInterval(1), toolID: "other-call")
+        let afterUnrelated = await monitor.consume(unrelated, now: origin.addingTimeInterval(1))
+        XCTAssertEqual(afterUnrelated.focused.phase, .waitingPermission)
+
+        let delayed = makeEnvelope(.postToolUse, session: permission.sessionID, turn: permission.turnID,
+                                   at: origin.addingTimeInterval(-1), toolID: "earlier-call")
+        let afterDelayed = await monitor.consume(delayed, now: origin.addingTimeInterval(2))
+        XCTAssertEqual(afterDelayed.focused.phase, .waitingPermission)
+
+        let matching = makeEnvelope(.postToolUse, session: permission.sessionID, turn: permission.turnID,
+                                    at: origin.addingTimeInterval(3), toolID: "approved-call")
+        let resolved = await monitor.consume(matching, now: origin.addingTimeInterval(3))
+        XCTAssertEqual(resolved.focused.phase, .thinking)
+        XCTAssertTrue(resolved.focused.pendingInteractions.isEmpty)
+    }
+
     func testDuplicateStopAfterShortTTLDoesNotCreateSecondCompletion() async {
         let monitor = CodexEventMonitor()
         let origin = Date(timeIntervalSince1970: 1_700_000_000)

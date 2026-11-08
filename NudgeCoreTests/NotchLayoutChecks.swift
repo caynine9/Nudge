@@ -28,7 +28,10 @@ struct NotchLayoutChecks {
                     precondition(state.mode == mode)
                     let app = AppState(presentation: state)
                     let canvas = geometry.canvasSize
-                    let expected = geometry.size(for: mode, phase: state.snapshot.phase)
+                    // This fixture uses the live view, with no permission details.
+                    let attentionHeight: CGFloat? = phase == .waitingPermission ? 124 : nil
+                    let expected = geometry.size(for: mode, phase: state.snapshot.phase,
+                                                 attentionHeight: attentionHeight)
                     let root = NotchRootView(
                         displayKind: geometry.kind, notchWidth: geometry.notchWidth,
                         notchHeight: geometry.notchHeight, compactWidth: geometry.compactWidth,

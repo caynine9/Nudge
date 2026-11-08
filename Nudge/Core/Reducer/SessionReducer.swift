@@ -168,14 +168,7 @@ struct SessionReducer {
             guard !id.isEmpty, let incoming = validTurnID(event.turnID),
                   prepareProgressTurn(incoming, at: event.observedAt, session: &session) else { return Result(session: previous) }
             guard !session.finishedToolIDs.contains(id) else { return Result(session: previous) }
-            let toolName = event.toolName ?? session.activeToolNames[id]
-            let resolvable = session.pendingInteractions.filter { pending in
-                if pending.toolCallID == id { return true }
-                return pending.kind == .permission && pending.toolCallID == nil
-                    && !pending.permissionCorrelationWasAmbiguous
-                    && pending.toolName == toolName
-                    && session.activeTools.filter { session.activeToolNames[$0.key] == toolName }.count == 1
-            }
+            let resolvable = interactionsResolved(byTool: id, event: event, in: session)
             for pending in resolvable { appendResolved(pending.id, in: &session) }
             session.pendingInteractions.removeAll { resolved in resolvable.contains { $0.id == resolved.id } }
             session.pendingInteractionStartedAt = session.pendingInteractions.first?.createdAt
@@ -319,6 +312,23 @@ struct SessionReducer {
     private func updateWorkingPhase(_ session: inout CodexSessionState) {
         if !session.pendingInteractions.isEmpty || session.pendingInteractionOverflowed { session.phase = .thinking }
         else { session.phase = session.activeTools.isEmpty ? .thinking : .toolUse }
+    }
+
+    private func interactionsResolved(byTool id: String, event: NudgeEvent,
+                                      in session: CodexSessionState) -> [PendingInteraction] {
+        let exact = session.pendingInteractions.filter { $0.toolCallID == id }
+        guard exact.isEmpty, let toolName = event.toolName ?? session.activeToolNames[id],
+              !session.pendingInteractionOverflowed else { return exact }
+
+        // PermissionRequest may omit the call ID, and Nudge may have missed
+        // PreToolUse. A lone matching result can still reconcile the card.
+        // A tracked sibling call with the same name makes that result ambiguous.
+        guard !session.activeToolNames.contains(where: { $0.key != id && $0.value == toolName }) else { return [] }
+        let matching = session.pendingInteractions.filter { $0.kind == .permission && $0.toolName == toolName }
+        guard matching.count == 1, let pending = matching.first, pending.toolCallID == nil,
+              !pending.permissionCorrelationWasAmbiguous,
+              let requestedAt = pending.createdAt, event.observedAt >= requestedAt else { return [] }
+        return [pending]
     }
 
     private func register(_ interaction: PendingInteraction, at date: Date, in session: inout CodexSessionState) {

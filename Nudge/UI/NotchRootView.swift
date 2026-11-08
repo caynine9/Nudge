@@ -45,10 +45,21 @@ struct NotchRootView: View {
         isDemo ? PlaygroundScenario.taskTitle : appState.presentation.snapshot.projectLabel
     }
     private var isNotched: Bool { displayKind == .notch }
+    @MainActor
+    static func livePermissionHeight(for appState: AppState) -> CGFloat? {
+        let snapshot = appState.presentation.snapshot
+        guard !appState.isDemoMode, snapshot.phase == .waitingPermission else { return nil }
+        let interaction = snapshot.pendingInteraction
+        let hasDetails = snapshot.pendingInteractionOverflowed || interaction?.preview != nil
+            || appState.permissionActionStatus(for: interaction?.id) != nil
+        return hasDetails ? 190 : 124
+    }
+
     private var targetSize: CGSize {
         let preferred = NotchGeometry.preferredSize(kind: displayKind, compactWidth: compactWidth,
                                                    notchHeight: notchHeight, mode: mode, phase: phase,
-                                                   activeSessionCount: appState.activeSessions.count)
+                                                   activeSessionCount: appState.activeSessions.count,
+                                                   attentionHeight: Self.livePermissionHeight(for: appState))
         return CGSize(width: min(preferred.width, availableWidth), height: min(preferred.height, availableHeight))
     }
     private var reduceMotion: Bool { appState.reduceMotion || accessibilityReduceMotion }
@@ -247,10 +258,14 @@ struct NotchRootView: View {
     }
 
     private var liveAttention: some View {
-        let interaction = appState.presentation.snapshot.pendingInteraction
+        let snapshot = appState.presentation.snapshot
+        let interaction = snapshot.pendingInteraction
         let isPermission = phase == .waitingPermission
+        let chatTitle = appState.sessionTitles[snapshot.sessionID]
+        let chatLabel = chatTitle ?? sessionLabel(for: snapshot)
         let permissionStatus = isPermission ? appState.permissionActionStatus(for: interaction?.id) : nil
         let permissionSummary = isPermission ? appState.permissionSummary(for: interaction?.id) : nil
+        let canDecidePermission = appState.permissionActionsEnabled && permissionStatus == .available
         return VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 7) {
                 Image(systemName: isPermission ? "hand.raised.fill" : "questionmark.bubble.fill")
@@ -259,8 +274,22 @@ struct NotchRootView: View {
                     .font(NotchType.readable(13, weight: .medium))
                     .foregroundStyle(isPermission ? NotchPalette.orange : NotchPalette.cyan)
                     .lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
-                NotchBadge(title: appState.presentation.snapshot.projectLabel)
+                NotchBadge(title: snapshot.projectLabel)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: 120, alignment: .trailing)
+                    .help(snapshot.projectLabel)
+                if isPermission, appState.navigationFailed { navigationFeedbackButton }
+            }
+            if isPermission {
+                Text(chatLabel)
+                    .font(chatTitle == nil ? NotchType.code(12) : NotchType.readable(14, weight: .medium))
+                    .foregroundStyle(chatTitle == nil ? NotchPalette.secondary : .white)
+                    .lineLimit(1)
+                    .help(chatLabel)
+                    .accessibilityLabel("Chat \(chatLabel)")
             }
             if let preview = permissionSummary ?? interaction?.preview {
                 Text(preview)
@@ -268,35 +297,35 @@ struct NotchRootView: View {
                     .foregroundStyle(.white.opacity(0.92))
                     .lineLimit(2)
                     .truncationMode(.tail)
-            } else if appState.presentation.snapshot.pendingInteractionOverflowed {
+            } else if snapshot.pendingInteractionOverflowed {
                 Text("More requests need attention. Open Codex to review them.")
                     .font(NotchType.readable(11)).foregroundStyle(NotchPalette.secondary).lineLimit(2)
-            } else if isPermission {
-                Text(permissionStatus == .available
-                     ? "Review this request summary, then choose once."
-                     : "Codex is waiting for approval in its native prompt.")
-                    .font(NotchType.readable(11)).foregroundStyle(NotchPalette.secondary).lineLimit(2)
-            } else {
+            } else if !isPermission {
                 Text("Open Codex to read and answer this question.")
                     .font(NotchType.readable(11)).foregroundStyle(NotchPalette.secondary).lineLimit(2)
             }
-            if isPermission, appState.permissionActionsEnabled, permissionStatus == .available,
-               let interactionID = interaction?.id {
+            if canDecidePermission, let interactionID = interaction?.id {
                 HStack(spacing: 8) {
-                    Button("Deny") {
+                    Button {
                         appState.decidePermission(interactionID: interactionID, decision: .deny)
+                    } label: {
+                        Text("Deny").foregroundStyle(.white)
+                            .frame(maxWidth: .infinity).frame(height: 30)
                     }
                     .buttonStyle(NotchButtonStyle(tone: .neutral))
                     .accessibilityHint("Send a deny decision for this permission request only.")
-                    Button("Allow Once") {
+                    Button {
                         appState.decidePermission(interactionID: interactionID, decision: .allowOnce)
+                    } label: {
+                        Text("Allow Once").foregroundStyle(.black)
+                            .frame(maxWidth: .infinity).frame(height: 30)
                     }
                     .buttonStyle(NotchButtonStyle(tone: .primary))
                     .accessibilityHint("Allow this single Codex permission request. No lasting rule is added.")
                 }
-                .frame(height: 30)
-            } else if isPermission, permissionStatus != nil, permissionStatus != .available {
-                Text(permissionStatusMessage(permissionStatus!))
+                .font(NotchType.readable(12, weight: .medium))
+            } else if let permissionStatus, permissionStatus != .available {
+                Text(permissionStatusMessage(permissionStatus))
                     .font(NotchType.readable(10)).foregroundStyle(NotchPalette.secondary).lineLimit(2)
             }
             HStack(spacing: 8) {
@@ -309,11 +338,11 @@ struct NotchRootView: View {
                         Image(systemName: "arrow.up.right")
                     }
                     .font(NotchType.readable(11, weight: .medium))
-                    .foregroundStyle(.black)
+                    .foregroundStyle(canDecidePermission ? .white : .black)
                     .frame(maxWidth: .infinity)
                     .frame(height: 30)
                 }
-                .buttonStyle(NotchButtonStyle(tone: .primary))
+                .buttonStyle(NotchButtonStyle(tone: canDecidePermission ? .neutral : .primary))
                 .disabled(appState.isOpeningHost)
                 .accessibilityHint("Activate Codex Desktop. This does not resolve the request.")
                 Button { appState.toggleAttentionSessionList() } label: {
@@ -325,28 +354,29 @@ struct NotchRootView: View {
                 .buttonStyle(NotchButtonStyle(tone: .neutral))
                 .accessibilityLabel("Show all active Codex sessions")
             }
-            if let issue = appState.navigationIssue {
-                Text(issue).font(NotchType.readable(10))
-                    .foregroundStyle(appState.navigationFailed ? NotchPalette.orange : NotchPalette.secondary)
-                    .lineLimit(2)
+            if !isPermission {
+                if let issue = appState.navigationIssue {
+                    Text(issue).font(NotchType.readable(10))
+                        .foregroundStyle(appState.navigationFailed ? NotchPalette.orange : NotchPalette.secondary)
+                        .lineLimit(2)
+                }
+                if appState.navigationRecoveryAvailable {
+                    Button("Open Codex Desktop") { appState.retryCodexActivation() }
+                        .font(NotchType.readable(10, weight: .medium))
+                        .foregroundStyle(NotchPalette.cyan)
+                        .buttonStyle(.plain)
+                        .disabled(appState.isOpeningHost)
+                        .accessibilityHint("Activate Codex Desktop without sending a thread link.")
+                }
+                Text("For terminal work, return to its Codex CLI window.")
+                    .font(NotchType.readable(10))
+                    .foregroundStyle(NotchPalette.secondary)
+                    .lineLimit(1)
             }
-            if appState.navigationRecoveryAvailable {
-                Button("Open Codex Desktop") { appState.retryCodexActivation() }
-                    .font(NotchType.readable(10, weight: .medium))
-                    .foregroundStyle(NotchPalette.cyan)
-                    .buttonStyle(.plain)
-                    .disabled(appState.isOpeningHost)
-                    .accessibilityHint("Activate Codex Desktop without sending a thread link.")
-            }
-            Text("For terminal work, return to its Codex CLI window.")
-                .font(NotchType.readable(10))
-                .foregroundStyle(NotchPalette.secondary)
-                .lineLimit(1)
-                .accessibilityHidden(false)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(isPermission ? "Permission needed" : "Question for you"), \(appState.presentation.snapshot.projectLabel)")
+        .accessibilityLabel("\(isPermission ? "Permission needed" : "Question for you"), \(snapshot.projectLabel)")
     }
 
     private func permissionStatusMessage(_ status: PermissionActionStatus) -> String {

@@ -111,7 +111,9 @@ final class NotchPanelController {
         let rebuild = panel.contentView == nil || screenChanged || currentGeometry != geometry || !animated
         if rebuild {
             hostingGeneration += 1
-            visibleSize = geometry.size(for: appState.presentation.mode, phase: appState.presentation.snapshot.phase)
+            visibleSize = geometry.size(for: appState.presentation.mode, phase: appState.presentation.snapshot.phase,
+                                        activeSessionCount: appState.activeSessions.count,
+                                        attentionHeight: NotchRootView.livePermissionHeight(for: appState))
         }
         currentGeometry = geometry
         let generation = hostingGeneration

@@ -50,9 +50,10 @@ struct NotchGeometry: Equatable {
     }
 
     func size(for mode: NotchPresentation, phase: SessionPhase = .thinking,
-              activeSessionCount: Int = 1) -> CGSize {
+              activeSessionCount: Int = 1, attentionHeight: CGFloat? = nil) -> CGSize {
         let desired = Self.preferredSize(kind: kind, compactWidth: compactWidth, notchHeight: notchHeight,
-                                         mode: mode, phase: phase, activeSessionCount: activeSessionCount)
+                                         mode: mode, phase: phase, activeSessionCount: activeSessionCount,
+                                         attentionHeight: attentionHeight)
         return CGSize(width: min(desired.width, availableWidth),
                       height: min(desired.height, max(0, screenFrame.height - 32)))
     }
@@ -63,21 +64,22 @@ struct NotchGeometry: Equatable {
 
     static func preferredSize(kind: DisplayKind, compactWidth: CGFloat, notchHeight: CGFloat,
                               mode: NotchPresentation, phase: SessionPhase,
-                              activeSessionCount: Int = 1) -> CGSize {
+                              activeSessionCount: Int = 1, attentionHeight: CGFloat? = nil) -> CGSize {
         let bandHeight = notchHeight + 2
         let expandedHeight: CGFloat = 160 + (activeSessionCount > 1 ? 10 : 0)
+        let attentionHeight = attentionHeight ?? (phase == .waitingInput ? 192 : 224)
         let desired: CGSize
         switch (kind, mode) {
         case (.notch, .collapsed): desired = CGSize(width: compactWidth, height: bandHeight)
         case (.notch, .expanded): desired = CGSize(width: max(compactWidth, 480), height: notchHeight + expandedHeight)
         case (.notch, .attention):
             desired = CGSize(width: max(compactWidth, phase == .waitingInput ? 340 : 380),
-                             height: notchHeight + (phase == .waitingInput ? 192 : 224))
+                             height: notchHeight + attentionHeight)
         case (.notch, .confirmation): desired = CGSize(width: max(compactWidth, 260), height: notchHeight + 46)
         case (.standard, .collapsed): desired = CGSize(width: compactWidth, height: 38)
         case (.standard, .expanded): desired = CGSize(width: 480, height: expandedHeight)
         case (.standard, .attention):
-            desired = CGSize(width: phase == .waitingInput ? 340 : 380, height: phase == .waitingInput ? 192 : 224)
+            desired = CGSize(width: phase == .waitingInput ? 340 : 380, height: attentionHeight)
         case (.standard, .confirmation): desired = CGSize(width: 260, height: 46)
         }
         return desired

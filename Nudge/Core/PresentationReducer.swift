@@ -70,7 +70,7 @@ struct PresentationReducer {
                 effects.append(.cancel(.collapse))
             } else {
                 next.showsSessionList = false
-                if state.snapshot.phase.isAttention && next.pointerInside { next.isExpanded = true }
+                if state.snapshot.phase.isAttention { next.isExpanded = next.pointerInside }
             }
 
         case let .previewInteractionResolved(snapshot, feedback):

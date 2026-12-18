@@ -101,6 +101,27 @@ struct PlaygroundMenuView: View {
             Button("Remove Nudge hooks from selected config") { appState.removeCodexHooks() }
         }
 
+        Menu("Claude Code hooks") {
+            let target = appState.claudeConfigurationTarget()
+            Text("\(target.confidence): \(target.file.path)")
+                .font(.caption)
+            if let issue = target.resolutionIssue {
+                Text(issue).font(.caption).foregroundStyle(.orange)
+            }
+            Text("Nudge manages the hooks entry in settings.json and keeps every other setting. Claude runs hooks only after you trust the workspace; restart running sessions after installing.")
+                .font(.caption)
+            Text("Listener: \(appState.socketStatus)")
+                .font(.caption)
+            Text(appState.integrationStatus)
+                .font(.caption)
+            Button("Choose configuration folder…") { appState.chooseClaudeConfigurationFolder() }
+            if target.confidence == "user-selected" {
+                Button("Use default candidate") { appState.resetClaudeConfigurationFolder() }
+            }
+            Button("Install or refresh Claude Code hooks") { appState.installClaudeHooks() }
+            Button("Remove Nudge hooks from Claude settings") { appState.removeClaudeHooks() }
+        }
+
         Button(appState.wantsPanelVisible ? "Hide overlay" : "Show overlay") {
             appState.togglePanel()
         }

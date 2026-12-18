@@ -35,6 +35,7 @@ final class AppState: ObservableObject {
 
     private let reducer = PresentationReducer()
     private let codexNavigator: CodexNavigator
+    private let claudeNavigator = ClaudeNavigator()
     private var permissionBroker: PermissionBroker?
     private let navigationSettings: CodexNavigationSettings
     private var scheduled: [PresentationTimer: Task<Void, Never>] = [:]
@@ -45,6 +46,8 @@ final class AppState: ObservableObject {
     private var latestLiveSnapshot = ActivityMonitorSnapshot.empty
     private var codexMetadataReader: CodexThreadMetadataReader?
     private var lastCodexUsageRefreshAt: Date?
+    @Published private(set) var claudeConfigurationPath: String = ""
+    private var selectedClaudeHome: String? = UserDefaults.standard.string(forKey: "selectedClaudeHome")
     private var selectedCodexHomes: [String: String] =
         UserDefaults.standard.dictionary(forKey: "selectedCodexHomes") as? [String: String] ?? [:]
 
@@ -304,6 +307,10 @@ final class AppState: ObservableObject {
         let context = CodexNavigationContext(sessionID: snapshot.sessionID, turnID: snapshot.turnID,
                                              interactionID: snapshot.pendingInteraction?.id)
         let requestID = UUID()
+        if snapshot.provider == .claude {
+            navigateClaude(snapshot, context: context, requestID: requestID, collapseOnSuccess: collapseOnSuccess)
+            return
+        }
         activeNavigationID = requestID
         isOpeningHost = true
         navigationIssue = nil
@@ -342,6 +349,40 @@ final class AppState: ObservableObject {
                     navigationFailed = true
                     navigationIssue = (error as? CodexNavigator.NavigationError)?.localizedDescription
                         ?? "Could not open Codex Desktop. Open it, then try again."
+                }
+            }
+        }
+    }
+
+    /// Claude has no verified session deep link: only Claude Desktop can be activated, nothing more.
+    private func navigateClaude(_ snapshot: ActivitySnapshot, context: CodexNavigationContext,
+                                requestID: UUID, collapseOnSuccess: Bool) {
+        activeNavigationID = requestID
+        isOpeningHost = true
+        navigationIssue = nil
+        navigationFailed = false
+        navigationRecoveryAvailable = false
+        navigationFeedbackContext = nil
+        let hint = snapshot.hostHint
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                try await claudeNavigator.open(hostHint: hint)
+                finishNavigation(requestID: requestID, context: context) {
+                    navigationFeedbackContext = context
+                    navigationRecoveryAvailable = true
+                    navigationFailed = false
+                    navigationIssue = "Claude Desktop opened. Select the chat if it isn't visible."
+                    if collapseOnSuccess && !presentation.snapshot.phase.isAttention { dispatch(.collapse) }
+                }
+            } catch {
+                finishNavigation(requestID: requestID, context: context) {
+                    navigationFeedbackContext = context
+                    // A terminal/editor session cannot be retried from here, so no recovery button.
+                    navigationRecoveryAvailable = (error as? ClaudeNavigator.NavigationError) != .unroutableHost
+                    navigationFailed = true
+                    navigationIssue = (error as? ClaudeNavigator.NavigationError)?.localizedDescription
+                        ?? "Could not open Claude. Open it, then try again."
                 }
             }
         }
@@ -476,6 +517,97 @@ final class AppState: ObservableObject {
         }
     }
 
+    // MARK: Claude Code hooks
+
+    func claudeConfigurationTarget() -> HookInstallTarget {
+        let override = selectedClaudeHome.map { URL(fileURLWithPath: $0, isDirectory: true) }
+        return ClaudeConfigurationResolver().target(explicitHome: override)
+    }
+
+    func refreshClaudeConfigurationPath() {
+        claudeConfigurationPath = claudeConfigurationTarget().file.path
+    }
+
+    func chooseClaudeConfigurationFolder() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose Claude Code Configuration Folder"
+        panel.message = "Choose the existing folder that contains Claude Code's settings.json."
+        panel.prompt = "Use Folder"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.begin { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            Task { @MainActor in
+                guard let self else { return }
+                self.selectedClaudeHome = url.standardizedFileURL.path
+                UserDefaults.standard.set(self.selectedClaudeHome, forKey: "selectedClaudeHome")
+                self.refreshClaudeConfigurationPath()
+                self.integrationStatus = "Selected Claude config folder saved. Review its effective settings before installing."
+            }
+        }
+    }
+
+    func resetClaudeConfigurationFolder() {
+        selectedClaudeHome = nil
+        UserDefaults.standard.removeObject(forKey: "selectedClaudeHome")
+        refreshClaudeConfigurationPath()
+    }
+
+    func installClaudeHooks() {
+        let target = claudeConfigurationTarget()
+        if let issue = target.resolutionIssue {
+            integrationStatus = issue
+            return
+        }
+        guard confirmHookChange(
+            title: "Install or refresh Claude Code hooks?",
+            message: "Nudge will refresh its local bridge helper, then ensure \(ClaudeHookEvent.allCases.count) lifecycle hooks are registered in:\n\(target.file.path)\n\nExisting settings and handlers are preserved. An existing file is backed up before it changes, and a malformed file is never modified. Claude Code runs hooks only after you trust the workspace, and a session started before installation must be restarted. Nudge only mirrors activity; decisions stay in Claude."
+        ) else { return }
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let result: HookInstallResult
+            do {
+                let helper = try BridgeHelperInstaller().install()
+                result = CodexHookInstaller(claudeTarget: target, helperPath: helper).install()
+            } catch {
+                result = .failed(error.localizedDescription)
+            }
+            await MainActor.run { self?.setIntegrationStatus(Self.claudeMessage(for: result)) }
+        }
+    }
+
+    func removeClaudeHooks() {
+        let target = claudeConfigurationTarget()
+        if let issue = target.resolutionIssue {
+            integrationStatus = issue
+            return
+        }
+        guard confirmHookChange(
+            title: "Remove Nudge Claude Code hooks?",
+            message: "Nudge will remove only hook handlers owned by its exact helper command from:\n\(target.file.path)\n\nA private exact backup is created before the change. Foreign handlers and earlier backups remain."
+        ) else { return }
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let helper = BridgeHelperInstaller().installedHelperURL
+            let result = CodexHookInstaller(claudeTarget: target, helperPath: helper).uninstall()
+            await MainActor.run { self?.setIntegrationStatus(Self.claudeMessage(for: result)) }
+        }
+    }
+
+    private static func claudeMessage(for result: HookInstallResult) -> String {
+        switch result {
+        case let .installed(backup):
+            "Claude Code hooks registered. Trust the workspace in Claude and restart running sessions; host coverage remains unverified. Backup: \(backup.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "new file")."
+        case .removed: "Nudge hooks removed from the selected Claude settings."
+        case .alreadyInstalled: "The Nudge bridge helper was refreshed. Claude hooks were already registered, so no settings rewrite was needed."
+        case .notInstalled: "No Nudge-owned hooks were found in the selected Claude settings."
+        case .malformedExistingConfig: "Claude settings are malformed; bytes were preserved. Repair the file manually before retrying."
+        case let .unsupportedConfiguration(reason): reason
+        case .permissionDenied: "Permission denied. Check ownership and access to the selected Claude settings."
+        case .conflict: "Claude settings changed during installation; no replacement was made. Review the file and retry."
+        case let .failed(reason): reason
+        }
+    }
+
     private func confirmHookChange(title: String, message: String) -> Bool {
         let alert = NSAlert()
         alert.messageText = title
@@ -503,6 +635,11 @@ final class AppState: ObservableObject {
 
     func openFocusedHost() {
         guard !isOpeningHost else { return }
+        if !isDemoMode, presentation.snapshot.provider == .claude {
+            navigate(to: presentation.snapshot, activationOnly: false,
+                     collapseOnSuccess: !presentation.snapshot.phase.isAttention)
+            return
+        }
         let destination = host
         guard destination == .desktop else {
             navigationIssue = "Nudge cannot open a Codex CLI terminal session. Return to its terminal window."

@@ -2,6 +2,10 @@ import Darwin
 import Foundation
 
 let arguments = ProcessInfo.processInfo.arguments
+if let providerFlag = arguments.firstIndex(of: "--provider"), arguments.indices.contains(providerFlag + 1),
+   arguments[providerFlag + 1] == "claude" {
+    runClaudeHook()
+}
 guard let eventFlag = arguments.firstIndex(of: "--event"),
       arguments.indices.contains(eventFlag + 1),
       let event = CodexHookEvent(rawValue: arguments[eventFlag + 1]) else {
@@ -37,6 +41,21 @@ do {
     // The bridge never writes provider data or diagnostics back into Codex.
 }
 finish(includeNeutralJSON: event == .stop)
+
+/// Claude mode: forward within the same 250 ms budget and exit 0 with no stdout, whatever happens.
+@MainActor func runClaudeHook() -> Never {
+    let arguments = ProcessInfo.processInfo.arguments
+    guard let eventFlag = arguments.firstIndex(of: "--event"), arguments.indices.contains(eventFlag + 1),
+          let event = ClaudeHookEvent(rawValue: arguments[eventFlag + 1]) else { finish(includeNeutralJSON: false) }
+    let deadline = DispatchTime.now().uptimeNanoseconds + 250_000_000
+    if let input = try? readStandardInput(deadline: deadline) {
+        let remaining = remainingSeconds(until: deadline)
+        if remaining > 0 {
+            _ = BridgeProcessor.forwardClaude(input, expectedEvent: event, socketPath: socketPath, timeout: remaining)
+        }
+    }
+    finish(includeNeutralJSON: false)
+}
 
 func remainingSeconds(until deadline: UInt64) -> TimeInterval {
     let now = DispatchTime.now().uptimeNanoseconds

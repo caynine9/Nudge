@@ -73,6 +73,9 @@ struct CodexHookAdapter {
                     )
                 }
             }
+        case .stopFailure, .sessionEnd, .idlePrompt:
+            // Provider-normalized Claude events; Codex hooks never register them.
+            throw HookPayloadError.invalidShape
         case .permissionRequest:
             guard let activeTurnID = turnID,
                   let rawToolName = boundedString(object["tool_name"], maximumBytes: 128) else {
@@ -136,7 +139,7 @@ struct CodexHookAdapter {
         return value
     }
 
-    private static func safeProjectLabel(_ path: String) -> String? {
+    static func safeProjectLabel(_ path: String) -> String? {
         guard path.hasPrefix("/"), path.utf8.count <= 4_096 else { return nil }
         let last = URL(fileURLWithPath: path).lastPathComponent
         let safe = String(last.unicodeScalars.filter {
@@ -152,7 +155,7 @@ struct CodexHookAdapter {
         return String(digest.map { String(format: "%02x", $0) }.joined().prefix(32))
     }
 
-    private static func questionPreview(from input: Any?) -> String? {
+    static func questionPreview(from input: Any?) -> String? {
         guard let object = input as? [String: Any] else { return nil }
         let candidate: String?
         if let questions = object["questions"] as? [[String: Any]] {
@@ -188,7 +191,7 @@ struct CodexHookAdapter {
         return ToolActivity(category: .other, summary: "Using Codex tool", symbol: "sparkles")
     }
 
-    private static func shellActivity(command: String?) -> ToolActivity {
+    static func shellActivity(command: String?) -> ToolActivity {
         guard let command, command.utf8.count <= 4_096,
               !command.contains(where: { ";|&<>$`\n\r".contains($0) }) else {
             return ToolActivity(category: .shell, summary: "Running command", symbol: "terminal")
@@ -251,4 +254,6 @@ enum HookPayloadError: Error, Equatable {
     case invalidShape
     case missingIdentity
     case internalMemoryWorker
+    /// A valid hook that Nudge intentionally does not mirror (for example other notification types).
+    case ignoredEvent
 }

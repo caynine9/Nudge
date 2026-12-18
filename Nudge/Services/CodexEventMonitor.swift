@@ -21,6 +21,8 @@ actor CodexEventMonitor {
         pruneRecentEvents(at: monotonicNow)
 
         let current = sessions[event.sessionID]
+        // A session that ended before Nudge ever saw it must not appear as a phantom row.
+        if current == nil, case .lifecycleEnded = event.kind { return monitorSnapshot(at: now) }
         let duplicate = recentEventTimes[event.semanticKey].map {
             monotonicNow >= $0 && monotonicNow - $0 < Self.duplicateTTL
         } ?? false
@@ -90,6 +92,7 @@ actor CodexEventMonitor {
                                toolCallID: $0.toolCallID, toolName: $0.toolName, preview: $0.preview)
         }
         let kind: NudgeEvent.Kind
+        let provider = envelope.provider
         switch envelope.event {
         case .sessionStart:
             kind = .sessionStarted(projectLabel: envelope.projectLabel ?? "Codex")
@@ -97,7 +100,7 @@ actor CodexEventMonitor {
             kind = .promptSubmitted
         case .preToolUse:
             kind = .toolStarted(id: envelope.toolCallID ?? "", activity: envelope.tool ??
-                ToolActivity(category: .other, summary: "Using Codex tool", symbol: "sparkles"))
+                ToolActivity(category: .other, summary: "Using \(provider.title) tool", symbol: "sparkles"))
         case .postToolUse:
             kind = .toolFinished(id: envelope.toolCallID ?? "")
         case .permissionRequest:
@@ -106,9 +109,16 @@ actor CodexEventMonitor {
             kind = .turnFinished
         case .interrupt:
             kind = .interrupted
+        case .stopFailure:
+            kind = .turnFailed
+        case .sessionEnd:
+            kind = .lifecycleEnded
+        case .idlePrompt:
+            kind = .idleNotice
         }
-        return NudgeEvent(sessionID: envelope.sessionID, turnID: envelope.turnID, observedAt: date,
+        return NudgeEvent(sessionID: envelope.namespacedSessionID, turnID: envelope.turnID, observedAt: date,
                           kind: kind, projectLabel: envelope.projectLabel, toolName: envelope.toolName,
-                          interaction: envelope.event == .preToolUse ? interaction : nil)
+                          interaction: envelope.event == .preToolUse ? interaction : nil,
+                          provider: provider, hostHint: envelope.hostHint)
     }
 }

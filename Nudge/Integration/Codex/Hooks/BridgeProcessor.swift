@@ -19,6 +19,23 @@ enum BridgeProcessor {
         }
     }
 
+    /// Claude hooks never write to stdout (SessionStart and UserPromptSubmit stdout is injected
+    /// into the model's context), so the only result is whether the envelope reached Nudge.
+    @discardableResult
+    static func forwardClaude(_ input: Data, expectedEvent: ClaudeHookEvent, socketPath: String = Self.socketPath,
+                              timeout: TimeInterval = 0.25,
+                              environment: [String: String] = ProcessInfo.processInfo.environment,
+                              now: Date = Date()) -> Bool {
+        do {
+            let envelope = try ClaudeHookAdapter().envelope(from: input, expectedEvent: expectedEvent,
+                                                            environment: environment, now: now)
+            try UnixSocketTransport.send(envelope, to: socketPath, timeout: timeout)
+            return true
+        } catch {
+            return false
+        }
+    }
+
     static func forwardPermission(_ input: Data, request: PermissionRequestMessage,
                                   socketPath: String = Self.socketPath,
                                   timeout: TimeInterval = 0.25) -> Bool {

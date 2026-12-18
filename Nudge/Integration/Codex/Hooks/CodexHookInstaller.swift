@@ -14,14 +14,52 @@ enum HookInstallResult: Equatable, Sendable {
     case failed(String)
 }
 
+/// Where one provider's hooks live. Codex stores `hooks.json`; Claude Code stores the `hooks`
+/// key inside `settings.json`, which also holds unrelated user configuration.
+struct HookInstallTarget: Equatable, Sendable {
+    let provider: AgentProvider
+    let label: String
+    let home: URL
+    let file: URL
+    var confidence = ""
+    var resolutionIssue: String? = nil
+}
+
 struct CodexHookInstaller {
-    let target: CodexConfigurationTarget
+    let hookTarget: HookInstallTarget
     let helperPath: URL
     var backupDirectory: URL? = nil
     var permissionActionsEnabled = false
 
+    init(target: CodexConfigurationTarget, helperPath: URL, backupDirectory: URL? = nil,
+         permissionActionsEnabled: Bool = false) {
+        hookTarget = HookInstallTarget(provider: .codex, label: target.host.rawValue, home: target.codexHome,
+                                    file: target.hooksFile, confidence: target.confidence,
+                                    resolutionIssue: target.resolutionIssue)
+        self.helperPath = helperPath
+        self.backupDirectory = backupDirectory
+        self.permissionActionsEnabled = permissionActionsEnabled
+    }
+
+    /// Claude hooks are mirror-only: no permission actions and no stdout contract.
+    init(claudeTarget: HookInstallTarget, helperPath: URL, backupDirectory: URL? = nil) {
+        precondition(claudeTarget.provider == .claude)
+        hookTarget = claudeTarget
+        self.helperPath = helperPath
+        self.backupDirectory = backupDirectory
+    }
+
+    private var provider: AgentProvider { hookTarget.provider }
+
     private var command: String {
-        "\(Self.shellQuote(helperPath.path)) --event"
+        provider == .claude
+            ? "\(Self.shellQuote(helperPath.path)) --provider claude --event"
+            : "\(Self.shellQuote(helperPath.path)) --event"
+    }
+
+    private var eventNames: [String] {
+        provider == .claude ? ClaudeHookEvent.allCases.map(\.rawValue)
+                            : CodexHookEvent.codexInstallable.map(\.rawValue)
     }
 
     func install() -> HookInstallResult {
@@ -33,14 +71,14 @@ struct CodexHookInstaller {
     }
 
     private func mutate(installing: Bool) -> HookInstallResult {
-        if let issue = target.resolutionIssue { return .unsupportedConfiguration(issue) }
-        let configURL = target.hooksFile
+        if let issue = hookTarget.resolutionIssue { return .unsupportedConfiguration(issue) }
+        let configURL = hookTarget.file
         do {
             var targetInfo = stat()
-            if lstat(target.codexHome.path, &targetInfo) != 0 {
+            if lstat(hookTarget.home.path, &targetInfo) != 0 {
                 guard errno == ENOENT else { return .permissionDenied }
                 guard installing else { return .notInstalled }
-                try Self.ensureDirectory(target.codexHome, mode: 0o700)
+                try Self.ensureDirectory(hookTarget.home, mode: 0o700)
             } else if (targetInfo.st_mode & S_IFMT) != S_IFDIR || targetInfo.st_uid != getuid() {
                 return .permissionDenied
             }
@@ -70,20 +108,19 @@ struct CodexHookInstaller {
             }
 
             var changed = false
-            for event in CodexHookEvent.allCases {
-                let key = event.rawValue
+            for key in eventNames {
                 guard let groups = hooks[key] as? [[String: Any]] ?? (hooks[key] == nil ? [] : nil) else {
                     return .unsupportedConfiguration("The \(key) hook group has an unsupported shape.")
                 }
-                let expectedHandler = Self.handler(command: command, event: event,
-                                                   permissionActionsEnabled: permissionActionsEnabled)
+                let expectedHandler = handler(for: key)
                 var foundCanonicalOwned = false
+                var removedOwnedFromKey = false
                 var rewritten: [[String: Any]] = []
                 for var group in groups {
                     guard var handlers = group["hooks"] as? [[String: Any]] else {
                         return .unsupportedConfiguration("A \(key) matcher group has an unsupported handler list.")
                     }
-                    let matching = handlers.indices.filter { Self.isOwned(handlers[$0], command: command) }
+                    let matching = handlers.indices.filter { isOwned(handlers[$0]) }
                     let canonicalOwnedGroup = Set(group.keys) == ["hooks"] && handlers.count == 1 && matching.count == 1
                         && NSDictionary(dictionary: handlers[matching[0]]).isEqual(to: expectedHandler)
                     if installing && canonicalOwnedGroup {
@@ -102,6 +139,7 @@ struct CodexHookInstaller {
                             removedOwnedFromGroup = true
                         }
                         changed = true
+                        removedOwnedFromKey = true
                         group["hooks"] = handlers
                     }
                     if handlers.isEmpty, removedOwnedFromGroup, Set(group.keys) == ["hooks"] {
@@ -110,22 +148,26 @@ struct CodexHookInstaller {
                     rewritten.append(group)
                 }
                 if installing && !foundCanonicalOwned {
-                    rewritten.append(["hooks": [Self.handler(command: command, event: event,
-                                                               permissionActionsEnabled: permissionActionsEnabled)]])
+                    rewritten.append(["hooks": [handler(for: key)]])
                     changed = true
                 }
-                if !rewritten.isEmpty || hooks[key] != nil { hooks[key] = rewritten }
+                if rewritten.isEmpty, provider == .claude, removedOwnedFromKey {
+                    // Settings.json is user-owned: do not leave empty event arrays behind after removal.
+                    hooks.removeValue(forKey: key)
+                } else if !rewritten.isEmpty || hooks[key] != nil {
+                    hooks[key] = rewritten
+                }
             }
 
             guard changed else { return installing ? .alreadyInstalled : .notInstalled }
             if hooks.isEmpty { root.removeValue(forKey: "hooks") } else { root["hooks"] = hooks }
             let updated: Data
             do { updated = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys]) + Data("\n".utf8) }
-            catch { return .failed("Could not serialize Codex hooks.") }
+            catch { return .failed("Could not serialize \(provider.title) hooks.") }
 
             let backupPath: String?
             if let original {
-                do { backupPath = try Self.createBackup(original, for: target, directory: backupDirectory) }
+                do { backupPath = try Self.createBackup(original, label: hookTarget.label, directory: backupDirectory) }
                 catch { return .failed("Could not create a protected configuration backup; the original was not changed.") }
             } else {
                 backupPath = nil
@@ -139,7 +181,7 @@ struct CodexHookInstaller {
             } catch FileMutationError.conflict {
                 return .conflict
             } catch {
-                return .failed("Could not safely replace Codex hooks.")
+                return .failed("Could not safely replace \(provider.title) hooks.")
             }
         } catch FileMutationError.permissionDenied {
             return .permissionDenied
@@ -148,7 +190,7 @@ struct CodexHookInstaller {
         } catch FileMutationError.conflict {
             return .conflict
         } catch {
-            return .failed("Could not access the selected Codex configuration.")
+            return .failed("Could not access the selected \(provider.title) configuration.")
         }
     }
 
@@ -156,19 +198,19 @@ struct CodexHookInstaller {
         "'" + value.replacingOccurrences(of: "'", with: "'\"'\"'") + "'"
     }
 
-    private static func handler(command: String, event: CodexHookEvent,
-                                permissionActionsEnabled: Bool) -> [String: Any] {
-        let usesActionMode = event == .permissionRequest && permissionActionsEnabled
-        let arguments = usesActionMode ? " \(event.rawValue) --permission-actions" : " \(event.rawValue)"
+    private func handler(for key: String) -> [String: Any] {
+        let usesActionMode = provider == .codex && key == CodexHookEvent.permissionRequest.rawValue
+            && permissionActionsEnabled
+        let arguments = usesActionMode ? " \(key) --permission-actions" : " \(key)"
         return ["type": "command", "command": command + arguments,
                 "timeout": usesActionMode ? 12 : 1]
     }
 
-    private static func isOwned(_ handler: [String: Any], command: String) -> Bool {
+    private func isOwned(_ handler: [String: Any]) -> Bool {
         guard handler["type"] as? String == "command",
               let value = handler["command"] as? String else { return false }
-        if CodexHookEvent.allCases.contains(where: { value == "\(command) \($0.rawValue)" }) { return true }
-        return value == "\(command) PermissionRequest --permission-actions"
+        if eventNames.contains(where: { value == "\(command) \($0)" }) { return true }
+        return provider == .codex && value == "\(command) PermissionRequest --permission-actions"
     }
 
     private static func ensureDirectory(_ url: URL, mode: mode_t) throws {
@@ -250,14 +292,14 @@ struct CodexHookInstaller {
         try? FileManager.default.attributesOfItem(atPath: url.path)
     }
 
-    private static func createBackup(_ data: Data, for target: CodexConfigurationTarget, directory override: URL?) throws -> String {
+    private static func createBackup(_ data: Data, label: String, directory override: URL?) throws -> String {
         let appSupport = override ?? FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/Nudge/Backups", isDirectory: true)
         try ensureDirectory(appSupport.deletingLastPathComponent(), mode: 0o700)
         try ensureDirectory(appSupport, mode: 0o700)
         guard chmod(appSupport.path, mode_t(0o700)) == 0 else { throw FileMutationError.permissionDenied }
         let timestamp = Int(Date().timeIntervalSince1970)
-        let name = "hooks-\(target.host.rawValue)-\(timestamp)-\(UUID().uuidString).json.bak"
+        let name = "hooks-\(label)-\(timestamp)-\(UUID().uuidString).json.bak"
         let url = appSupport.appendingPathComponent(name)
         let descriptor = open(url.path, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, mode_t(S_IRUSR | S_IWUSR))
         guard descriptor >= 0 else { throw FileMutationError.permissionDenied }

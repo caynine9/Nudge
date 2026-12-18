@@ -25,7 +25,11 @@ struct NudgeEvent: Equatable, Sendable {
         case interactionResolved(id: String)
         case lifecycleEnded
         case turnFinished
+        case turnFailed
         case interrupted
+        /// The host reported it is idle and waiting for a prompt. Only meaningful as a
+        /// fallback signal for hosts that cannot report an interrupt directly.
+        case idleNotice
     }
 
     let sessionID: String
@@ -35,6 +39,8 @@ struct NudgeEvent: Equatable, Sendable {
     var projectLabel: String? = nil
     var toolName: String? = nil
     var interaction: PendingInteraction? = nil
+    var provider: AgentProvider = .codex
+    var hostHint: String? = nil
 
     var semanticKey: String {
         let identity: [String]
@@ -48,7 +54,9 @@ struct NudgeEvent: Equatable, Sendable {
         case let .interactionResolved(id): identity = ["resolved", id]
         case .lifecycleEnded: identity = ["ended"]
         case .turnFinished: identity = ["finish"]
+        case .turnFailed: identity = ["fail"]
         case .interrupted: identity = ["interrupt"]
+        case .idleNotice: identity = ["idle"]
         }
         // Length prefixing makes arbitrary host identifiers safe as a composite key.
         let interactionKey = interaction.map { ["attached", $0.id, $0.kind.rawValue, $0.toolCallID ?? ""] } ?? []

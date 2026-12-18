@@ -36,11 +36,13 @@ final class NudgeAppDelegate: NSObject, NSApplicationDelegate {
         let ingress = CodexEventIngress(monitor: monitor, preprocess: { envelope in
             await broker.reconcile(envelope)
         }) { snapshot, event, sessionID in
+            // Claude sessions are namespaced; Codex hook coverage and title lookup stay Codex-only.
+            let isClaude = sessionID.hasPrefix(AgentProvider.claude.sessionNamespace)
             let homePaths = await MainActor.run { () -> [String] in
-                AppState.shared.updateLiveSnapshot(snapshot, observedEvent: event)
+                AppState.shared.updateLiveSnapshot(snapshot, observedEvent: isClaude ? nil : event)
                 return AppState.shared.codexHomePathsForMetadata()
             }
-            guard snapshot.activeSessions.contains(where: { $0.sessionID == sessionID }) else { return }
+            guard !isClaude, snapshot.activeSessions.contains(where: { $0.sessionID == sessionID }) else { return }
             Task.detached(priority: .utility) {
                 let homes = homePaths.map { URL(fileURLWithPath: $0, isDirectory: true) }
                 if let title = await metadataReader.title(for: sessionID, codexHomes: homes) {

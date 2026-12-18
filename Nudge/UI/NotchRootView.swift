@@ -215,7 +215,7 @@ struct NotchRootView: View {
         .onTapGesture { appState.dispatch(.toggleExpanded) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(focusedTitle), \(displayedPhaseTitle)\(isDemo ? ", demo" : "")")
-        .accessibilityHint("Show all active Codex sessions")
+        .accessibilityHint("Show all active agent sessions")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { appState.dispatch(.toggleExpanded) }
     }
@@ -265,12 +265,14 @@ struct NotchRootView: View {
         let chatLabel = chatTitle ?? sessionLabel(for: snapshot)
         let permissionStatus = isPermission ? appState.permissionActionStatus(for: interaction?.id) : nil
         let permissionSummary = isPermission ? appState.permissionSummary(for: interaction?.id) : nil
-        let canDecidePermission = appState.permissionActionsEnabled && permissionStatus == .available
+        let canDecidePermission = snapshot.provider == .codex && appState.permissionActionsEnabled && permissionStatus == .available
+        let providerTitle = snapshot.provider.title
+        let canOpenHost = snapshot.provider == .codex || snapshot.hostHint == "claude-desktop"
         return VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 7) {
                 Image(systemName: isPermission ? "hand.raised.fill" : "questionmark.bubble.fill")
                     .foregroundStyle(isPermission ? NotchPalette.orange : NotchPalette.cyan)
-                Text(isPermission ? "Permission needed" : "Codex has a question")
+                Text(isPermission ? "Permission needed" : "\(providerTitle) has a question")
                     .font(NotchType.readable(13, weight: .medium))
                     .foregroundStyle(isPermission ? NotchPalette.orange : NotchPalette.cyan)
                     .lineLimit(1)
@@ -298,10 +300,10 @@ struct NotchRootView: View {
                     .lineLimit(2)
                     .truncationMode(.tail)
             } else if snapshot.pendingInteractionOverflowed {
-                Text("More requests need attention. Open Codex to review them.")
+                Text("More requests need attention. Open \(providerTitle) to review them.")
                     .font(NotchType.readable(11)).foregroundStyle(NotchPalette.secondary).lineLimit(2)
             } else if !isPermission {
-                Text("Open Codex to read and answer this question.")
+                Text("Open \(providerTitle) to read and answer this question.")
                     .font(NotchType.readable(11)).foregroundStyle(NotchPalette.secondary).lineLimit(2)
             }
             if canDecidePermission, let interactionID = interaction?.id {
@@ -333,7 +335,9 @@ struct NotchRootView: View {
                     appState.openAttentionInCodex()
                 } label: {
                     HStack(spacing: 6) {
-                        Text(appState.isOpeningHost ? "Opening…" : (isPermission ? "Open Codex Desktop" : "Answer in Codex Desktop"))
+                        Text(appState.isOpeningHost ? "Opening…" : (canOpenHost
+                            ? (isPermission ? "Open \(providerTitle) Desktop" : "Answer in \(providerTitle) Desktop")
+                            : "Return to \(providerTitle) window"))
                             .lineLimit(1)
                         Image(systemName: "arrow.up.right")
                     }
@@ -343,8 +347,10 @@ struct NotchRootView: View {
                     .frame(height: 30)
                 }
                 .buttonStyle(NotchButtonStyle(tone: canDecidePermission ? .neutral : .primary))
-                .disabled(appState.isOpeningHost)
-                .accessibilityHint("Activate Codex Desktop. This does not resolve the request.")
+                .disabled(appState.isOpeningHost || !canOpenHost)
+                .accessibilityHint(canOpenHost
+                    ? "Activate \(providerTitle) Desktop. This does not resolve the request."
+                    : "Nudge cannot open this \(providerTitle) terminal or editor session. Return to its window.")
                 Button { appState.toggleAttentionSessionList() } label: {
                     Image(systemName: "list.bullet")
                         .font(NotchType.readable(12, weight: .medium))
@@ -352,7 +358,7 @@ struct NotchRootView: View {
                         .frame(width: 34, height: 30)
                 }
                 .buttonStyle(NotchButtonStyle(tone: .neutral))
-                .accessibilityLabel("Show all active Codex sessions")
+                .accessibilityLabel("Show all active agent sessions")
             }
             if !isPermission {
                 if let issue = appState.navigationIssue {
@@ -361,14 +367,15 @@ struct NotchRootView: View {
                         .lineLimit(2)
                 }
                 if appState.navigationRecoveryAvailable {
-                    Button("Open Codex Desktop") { appState.retryCodexActivation() }
+                    Button("Open \(providerTitle) Desktop") { appState.retryCodexActivation() }
                         .font(NotchType.readable(10, weight: .medium))
                         .foregroundStyle(NotchPalette.cyan)
                         .buttonStyle(.plain)
                         .disabled(appState.isOpeningHost)
-                        .accessibilityHint("Activate Codex Desktop without sending a thread link.")
+                        .accessibilityHint("Activate \(providerTitle) Desktop without sending a thread link.")
                 }
-                Text("For terminal work, return to its Codex CLI window.")
+                Text(snapshot.provider == .codex ? "For terminal work, return to its Codex CLI window."
+                                                 : "For terminal or editor work, return to its window.")
                     .font(NotchType.readable(10))
                     .foregroundStyle(NotchPalette.secondary)
                     .lineLimit(1)
@@ -406,7 +413,8 @@ struct NotchRootView: View {
                         .foregroundStyle(NotchPalette.cyan)
                         .buttonStyle(.plain)
                 } else {
-                    Text("Codex")
+                    Text(Set(appState.activeSessions.map(\.provider)) == [.claude] ? "Claude Code"
+                         : (Set(appState.activeSessions.map(\.provider)).count > 1 ? "Codex · Claude" : "Codex"))
                     .font(NotchType.readable(11, weight: .medium))
                     .foregroundStyle(NotchPalette.secondary)
                 }
@@ -414,7 +422,7 @@ struct NotchRootView: View {
                 Spacer(minLength: 0)
             }
             if liveSessionsForDisplay.isEmpty {
-                Text("Waiting for local Codex activity.")
+                Text("Waiting for local Codex or Claude activity.")
                     .font(NotchType.readable(11))
                     .foregroundStyle(NotchPalette.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -456,7 +464,7 @@ struct NotchRootView: View {
                 } action: { _, metrics in
                     sessionScrollMetrics = metrics
                 }
-                .accessibilityLabel("\(appState.activeSessions.count) active Codex sessions")
+                .accessibilityLabel("\(appState.activeSessions.count) active agent sessions")
             } else {
                 liveSessionRow(appState.presentation.snapshot)
             }
@@ -585,14 +593,15 @@ struct NotchRootView: View {
         }
         .buttonStyle(NotchButtonStyle(tone: .row))
         .disabled(!session.phase.isActive || appState.isOpeningHost)
-        .accessibilityHint("Open this chat in Codex Desktop.")
+        .accessibilityHint(session.provider == .codex ? "Open this chat in Codex Desktop." : "Open Claude Desktop. Terminal sessions cannot be routed.")
         .accessibilityLabel("\(session.projectLabel), \(title ?? sessionLabel(for: session)), \(livePhaseTitle(session.phase))\(session.currentTool.map { ", \($0.summary)" } ?? "")")
         .accessibilityAddTraits(appState.selectedLiveSessionID == session.sessionID ? .isSelected : [])
     }
 
     private func sessionLabel(for session: ActivitySnapshot) -> String {
-        let identifiers = liveSessionsForDisplay.map(\.sessionID)
-        let scalars = Array(session.sessionID)
+        func bare(_ id: String) -> String { id.hasPrefix("claude:") ? String(id.dropFirst(7)) : id }
+        let identifiers = liveSessionsForDisplay.map { bare($0.sessionID) }
+        let scalars = Array(bare(session.sessionID))
         var length = min(8, scalars.count)
         while length < scalars.count {
             let candidate = String(scalars.prefix(length))
@@ -600,7 +609,7 @@ struct NotchRootView: View {
             if collisions <= 1 { break }
             length += 1
         }
-        return "Session \(String(scalars.prefix(length)))"
+        return "\(session.provider == .claude ? "Claude session" : "Session") \(String(scalars.prefix(length)))"
     }
 
     private func livePhaseTitle(_ phase: SessionPhase) -> String {

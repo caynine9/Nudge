@@ -5,6 +5,8 @@ struct CodexSessionState: Equatable, Sendable {
     var turnID: String?
     var projectLabel: String
     var metadataUpdatedAt: Date? = nil
+    var provider: AgentProvider = .codex
+    var hostHint: String? = nil
     var phase: SessionPhase
     var activeTools: [String: ToolActivity]
     var activeToolNames: [String: String] = [:]
@@ -48,7 +50,7 @@ struct CodexSessionState: Equatable, Sendable {
     var snapshot: ActivitySnapshot {
         let currentTool = activeToolOrder.last.flatMap { activeTools[$0] }
         let displayPhase = presentationPhase
-        let detail: String
+        var detail: String
         switch displayPhase {
         case .toolUse: detail = currentTool?.summary ?? "Working"
         case .completed: detail = "Turn finished."
@@ -57,6 +59,7 @@ struct CodexSessionState: Equatable, Sendable {
             ? "More Codex requests need attention." : "Codex has a question."
         default: detail = displayPhase.detail
         }
+        if provider != .codex { detail = detail.replacingOccurrences(of: "Codex", with: provider.title) }
         return ActivitySnapshot(
             sessionID: id,
             turnID: turnID ?? "",
@@ -68,7 +71,9 @@ struct CodexSessionState: Equatable, Sendable {
             observedAt: lastActivityAt,
             turnStartedAt: turnStartedAt,
             pendingInteractions: pendingInteractions,
-            pendingInteractionOverflowed: pendingInteractionOverflowed
+            pendingInteractionOverflowed: pendingInteractionOverflowed,
+            provider: provider,
+            hostHint: hostHint
         )
     }
 
@@ -103,6 +108,8 @@ struct SessionReducer {
             turnID: nil,
             projectLabel: "Codex",
             metadataUpdatedAt: nil,
+            provider: event.provider,
+            hostHint: event.hostHint,
             phase: .discovered,
             activeTools: [:],
             activeToolNames: [:],
@@ -120,7 +127,18 @@ struct SessionReducer {
 
         var result = Result(session: session)
         if let enriched = enrichMetadata(session, event: event) { session = enriched }
+        if let hint = event.hostHint, session.hostHint != hint { session.hostHint = hint }
         result.session = session
+
+        // An idle notice is weak evidence. It only closes a turn that is quietly
+        // thinking: never one with a running tool or an unanswered request.
+        if case .idleNotice = event.kind {
+            guard let incoming = validTurnID(event.turnID), incoming == session.turnID,
+                  session.phase == .thinking, session.activeTools.isEmpty,
+                  session.pendingInteractions.isEmpty, !session.pendingInteractionOverflowed else {
+                return Result(session: previous)
+            }
+        }
 
         switch event.kind {
         case .sessionStarted:
@@ -231,7 +249,24 @@ struct SessionReducer {
             result.didCompleteTurn = true
             result.didMakeProgress = true
 
-        case .interrupted:
+        case .turnFailed:
+            guard let incoming = validTurnID(event.turnID),
+                  prepareTerminalTurn(incoming, at: event.observedAt, session: &session),
+                  session.phase != .completed && session.phase != .failed && session.phase != .interrupted else {
+                return Result(session: previous)
+            }
+            session.activeTools.removeAll()
+            session.activeToolNames.removeAll()
+            session.activeToolOrder.removeAll()
+            session.finishedToolIDs.removeAll()
+            session.pendingInteraction = nil
+            session.pendingInteractionStartedAt = nil
+            session.resolvedInteractionIDs.removeAll()
+            session.phase = .failed
+            retireTurn(incoming, in: &session)
+            result.didMakeProgress = true
+
+        case .interrupted, .idleNotice:
             guard let incoming = validTurnID(event.turnID),
                   prepareTerminalTurn(incoming, at: event.observedAt, session: &session),
                   session.phase != .interrupted && session.phase != .completed && session.phase != .failed else {

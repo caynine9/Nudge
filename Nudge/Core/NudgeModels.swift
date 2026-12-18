@@ -1,5 +1,16 @@
 import Foundation
 
+/// The coding agent that produced a session. Codex remains the default so
+/// existing call sites and persisted expectations are unchanged.
+enum AgentProvider: String, Codable, Sendable {
+    case codex
+    case claude
+
+    var title: String { self == .codex ? "Codex" : "Claude" }
+    /// Prefix that keeps provider-owned session identifiers from colliding.
+    var sessionNamespace: String { self == .codex ? "" : "claude:" }
+}
+
 enum SessionPhase: String, CaseIterable, Codable, Identifiable, Sendable {
     case discovered
     case idle
@@ -137,13 +148,16 @@ struct ActivitySnapshot: Equatable, Sendable {
     let turnStartedAt: Date?
     let pendingInteractions: [PendingInteraction]
     let pendingInteractionOverflowed: Bool
+    let provider: AgentProvider
+    let hostHint: String?
 
     var pendingInteraction: PendingInteraction? { pendingInteractions.first }
 
     init(sessionID: String, turnID: String, projectLabel: String, phase: SessionPhase,
          currentTool: ToolActivity?, activityLabel: String, detail: String, observedAt: Date = Date(),
          turnStartedAt: Date? = nil, pendingInteractions: [PendingInteraction] = [],
-         pendingInteractionOverflowed: Bool = false) {
+         pendingInteractionOverflowed: Bool = false,
+         provider: AgentProvider = .codex, hostHint: String? = nil) {
         self.sessionID = sessionID
         self.turnID = turnID
         self.projectLabel = projectLabel
@@ -155,6 +169,8 @@ struct ActivitySnapshot: Equatable, Sendable {
         self.turnStartedAt = turnStartedAt
         self.pendingInteractions = pendingInteractions
         self.pendingInteractionOverflowed = pendingInteractionOverflowed
+        self.provider = provider
+        self.hostHint = hostHint
     }
 
     static let empty = Self(

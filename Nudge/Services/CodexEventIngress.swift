@@ -22,7 +22,7 @@ final class CodexEventIngress: @unchecked Sendable {
                 case let .event(envelope):
                     await preprocess(envelope)
                     let snapshot = await monitor.consume(envelope)
-                    await onSnapshot(snapshot, envelope.event, envelope.sessionID)
+                    await onSnapshot(snapshot, envelope.event, envelope.namespacedSessionID)
                 case let .snapshot(reply):
                     reply.resume(returning: await monitor.currentSnapshot())
                 }

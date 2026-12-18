@@ -8,10 +8,22 @@ enum CodexHookEvent: String, CaseIterable, Codable, Sendable {
     case permissionRequest = "PermissionRequest"
     case stop = "Stop"
     case interrupt = "Interrupt"
+    // Provider-normalized events. Only Claude envelopes may carry these; Codex
+    // validation rejects them so Codex hooks keep their original seven events.
+    case stopFailure = "StopFailure"
+    case sessionEnd = "SessionEnd"
+    case idlePrompt = "IdlePrompt"
+
+    /// The events Nudge registers in a Codex hooks.json. Never derive this from `allCases`.
+    static let codexInstallable: [CodexHookEvent] = [
+        .sessionStart, .userPromptSubmit, .preToolUse, .postToolUse, .permissionRequest, .stop, .interrupt
+    ]
 }
 
 struct WireEnvelope: Codable, Equatable, Sendable {
     static let currentVersion = 3
+    /// Claude envelopes use their own version so older apps reject them instead of misreading them.
+    static let claudeVersion = 4
     static let legacyVersion = 1
     static let previousVersion = 2
     static let maximumFrameSize = 64 * 1024
@@ -29,6 +41,15 @@ struct WireEnvelope: Codable, Equatable, Sendable {
     let tool: ToolActivity?
     let toolName: String?
     let interaction: WireInteraction?
+    let hostHint: String?
+
+    static let allowedHostHints: Set<String> = [
+        "claude-desktop", "terminal-apple", "terminal-iterm", "terminal-ghostty", "terminal-warp", "vscode"
+    ]
+
+    var provider: AgentProvider { source == "claude" ? .claude : .codex }
+    /// Session identity as used by the monitor, namespaced so providers cannot collide.
+    var namespacedSessionID: String { provider.sessionNamespace + sessionID }
 
     enum CodingKeys: String, CodingKey {
         case schemaVersion = "schema_version"
@@ -39,11 +60,12 @@ struct WireEnvelope: Codable, Equatable, Sendable {
         case projectLabel = "project_label"
         case toolCallID = "tool_call_id"
         case tool, toolName = "tool_name", interaction
+        case hostHint = "host_hint"
     }
 
     init(schemaVersion: Int, source: String, event: CodexHookEvent, sessionID: String, turnID: String?,
          observedAtMilliseconds: Int64, projectLabel: String?, toolCallID: String?, tool: ToolActivity?,
-         toolName: String? = nil, interaction: WireInteraction? = nil) {
+         toolName: String? = nil, interaction: WireInteraction? = nil, hostHint: String? = nil) {
         self.schemaVersion = schemaVersion
         self.source = source
         self.event = event
@@ -55,13 +77,14 @@ struct WireEnvelope: Codable, Equatable, Sendable {
         self.tool = tool
         self.toolName = toolName
         self.interaction = interaction
+        self.hostHint = hostHint
     }
 
     init(from decoder: Decoder) throws {
         let dynamic = try decoder.container(keyedBy: JSONDynamicCodingKey.self)
         let allowed: Set<String> = ["schema_version", "source", "event", "session_id", "turn_id",
                                     "observed_at_ms", "project_label", "tool_call_id", "tool",
-                                    "tool_name", "interaction"]
+                                    "tool_name", "interaction", "host_hint"]
         guard Set(dynamic.allKeys.map(\.stringValue)).isSubset(of: allowed) else {
             throw WireError.malformedPayload
         }
@@ -77,13 +100,26 @@ struct WireEnvelope: Codable, Equatable, Sendable {
         tool = try container.decodeIfPresent(ToolActivity.self, forKey: .tool)
         toolName = try container.decodeIfPresent(String.self, forKey: .toolName)
         interaction = try container.decodeIfPresent(WireInteraction.self, forKey: .interaction)
+        hostHint = try container.decodeIfPresent(String.self, forKey: .hostHint)
     }
 
     func validate() throws {
-        guard [Self.legacyVersion, Self.previousVersion, Self.currentVersion].contains(schemaVersion) else {
-            throw WireError.unsupportedVersion
+        guard source == "codex" || source == "claude" else { throw WireError.invalidSource }
+        if source == "claude" {
+            guard schemaVersion == Self.claudeVersion else { throw WireError.unsupportedVersion }
+        } else {
+            guard [Self.legacyVersion, Self.previousVersion, Self.currentVersion].contains(schemaVersion) else {
+                throw WireError.unsupportedVersion
+            }
+            guard CodexHookEvent.codexInstallable.contains(event), hostHint == nil else {
+                throw WireError.invalidEvent
+            }
         }
-        guard source == "codex" else { throw WireError.invalidSource }
+        if let hostHint {
+            guard Self.allowedHostHints.contains(hostHint) else { throw WireError.malformedPayload }
+        }
+        // Interactions and tool names exist from v3 onward; v4 is the Claude superset of v3.
+        let supportsInteractions = schemaVersion >= Self.currentVersion
         guard observedAtMilliseconds >= 0 else { throw WireError.malformedPayload }
         try Self.validateIdentifier(sessionID)
         if let turnID { try Self.validateIdentifier(turnID) }
@@ -94,11 +130,11 @@ struct WireEnvelope: Codable, Equatable, Sendable {
                 throw WireError.fieldTooLarge
             }
         }
-        if schemaVersion < Self.currentVersion {
+        if !supportsInteractions {
             guard toolName == nil, interaction == nil else { throw WireError.malformedPayload }
         }
         if let interaction {
-            guard schemaVersion == Self.currentVersion,
+            guard supportsInteractions,
                   event == .preToolUse || event == .permissionRequest,
                   turnID != nil else { throw WireError.malformedPayload }
             try interaction.validate()
@@ -125,13 +161,13 @@ struct WireEnvelope: Codable, Equatable, Sendable {
         case .preToolUse, .postToolUse:
             guard turnID != nil, toolCallID != nil else { throw WireError.missingRequiredField }
             if event == .preToolUse, tool == nil { throw WireError.missingRequiredField }
-            if schemaVersion == Self.currentVersion, toolName == nil { throw WireError.missingRequiredField }
+            if supportsInteractions, toolName == nil { throw WireError.missingRequiredField }
         case .permissionRequest:
-            guard schemaVersion == Self.currentVersion, turnID != nil, toolName != nil,
+            guard supportsInteractions, turnID != nil, toolName != nil,
                   interaction?.kind == .permission else { throw WireError.missingRequiredField }
-        case .userPromptSubmit, .stop, .interrupt:
+        case .userPromptSubmit, .stop, .interrupt, .stopFailure, .idlePrompt:
             guard turnID != nil else { throw WireError.missingRequiredField }
-        case .sessionStart:
+        case .sessionStart, .sessionEnd:
             break
         }
         let encoder = JSONEncoder()
@@ -174,7 +210,9 @@ struct WireEnvelope: Codable, Equatable, Sendable {
              (.read, "Inspecting project files", "doc.text"),
              (.other, "Searching project files", "magnifyingglass"),
              (.other, "Searching project files", "sparkles"),
-             (.other, "Using Codex tool", "sparkles"):
+             (.other, "Using Codex tool", "sparkles"),
+             (.other, "Using Claude tool", "sparkles"),
+             (.web, "Using the web", "globe"):
             true
         default:
             false

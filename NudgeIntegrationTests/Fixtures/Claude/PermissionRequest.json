@@ -1,0 +1,1 @@
+{"session_id":"claude-session-1","cwd":"/Users/example/Projects/sample-app","transcript_path":"/Users/example/.claude/projects/x/session.jsonl","permission_mode":"default","prompt_id":"prompt-1","hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"rm -rf SYNTHETIC_SECRET","description":"Remove build output"},"permission_suggestions":[]}

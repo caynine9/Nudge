@@ -1,0 +1,1 @@
+{"session_id":"claude-session-1","cwd":"/Users/example/Projects/sample-app","transcript_path":"/Users/example/.claude/projects/x/session.jsonl","permission_mode":"default","prompt_id":"prompt-1","hook_event_name":"PostToolUseFailure","tool_name":"Bash","tool_use_id":"toolu_bash_1","tool_input":{"command":"false"},"error":"SYNTHETIC_SECRET failure"}

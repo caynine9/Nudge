@@ -118,6 +118,8 @@ actor PermissionBroker {
     }
 
     func reconcile(_ envelope: WireEnvelope) {
+        // Permission actions are a Codex-only contract; Claude requests are mirrored, never decided here.
+        guard envelope.provider == .codex else { return }
         let requestIDs: [String]
         switch envelope.event {
         case .userPromptSubmit:

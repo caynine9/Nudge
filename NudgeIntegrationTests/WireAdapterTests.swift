@@ -323,6 +323,8 @@ final class WireAdapterTests: XCTestCase {
                 preview: envelope.interaction!.preview))
         case .stop: kind = .turnFinished
         case .interrupt: kind = .interrupted
+        case .stopFailure, .sessionEnd, .idlePrompt:
+            preconditionFailure("Codex envelopes never carry Claude-only events")
         }
         return NudgeEvent(sessionID: envelope.sessionID, turnID: envelope.turnID, observedAt: observedAt,
                           kind: kind, projectLabel: envelope.projectLabel, toolName: envelope.toolName,

@@ -35,6 +35,10 @@ final class AppState: ObservableObject {
     /// Claude plan usage from the status line sampler. In memory only; each window hides itself once its reset time passes.
     @Published private(set) var claudeUsage: ClaudeUsageSnapshot?
     @Published private(set) var isClaudeStatusLineInstalled = false
+    @Published private(set) var readsClaudeDesktopUsage: Bool =
+        (UserDefaults.standard.object(forKey: "readClaudeDesktopUsage") as? Bool) ?? true
+    private let claudeDesktopUsageReader = ClaudeDesktopUsageReader()
+    private var lastClaudeDesktopUsageRefreshAt: Date?
     @Published private(set) var isCodexUsageLoading = false
     @Published private(set) var isCodexUsageUnavailable = false
     @Published private(set) var selectedLiveSessionID: String?
@@ -600,12 +604,56 @@ final class AppState: ObservableObject {
         let observed = Date(timeIntervalSince1970: TimeInterval(envelope.observedAtMilliseconds) / 1_000)
         func window(_ wire: WireUsageWindow?) -> ClaudeUsageWindow? {
             wire.map { ClaudeUsageWindow(usedPercent: $0.usedPercent,
-                                        resetsAt: Date(timeIntervalSince1970: TimeInterval($0.resetsAtMilliseconds) / 1_000)) }
+                                        resetsAt: Date(timeIntervalSince1970: TimeInterval($0.resetsAtMilliseconds) / 1_000),
+                                        observedAt: observed) }
         }
-        let merged = ClaudeUsageSnapshot(fiveHour: window(usage.fiveHour) ?? claudeUsage?.fiveHour,
-                                         weekly: window(usage.sevenDay) ?? claudeUsage?.weekly,
-                                         observedAt: observed)
-        if merged != claudeUsage { claudeUsage = merged }
+        mergeClaudeUsage(fiveHour: window(usage.fiveHour), weekly: window(usage.sevenDay))
+    }
+
+    /// Each window keeps whichever observation is newer, whether it came from the status line or Desktop.
+    private func mergeClaudeUsage(fiveHour: ClaudeUsageWindow?, weekly: ClaudeUsageWindow?) {
+        func newer(_ incoming: ClaudeUsageWindow?, _ existing: ClaudeUsageWindow?) -> ClaudeUsageWindow? {
+            guard let incoming else { return existing }
+            guard let existing else { return incoming }
+            return incoming.observedAt >= existing.observedAt ? incoming : existing
+        }
+        let merged = ClaudeUsageSnapshot(fiveHour: newer(fiveHour, claudeUsage?.fiveHour),
+                                         weekly: newer(weekly, claudeUsage?.weekly),
+                                         observedAt: Date())
+        if merged.fiveHour != claudeUsage?.fiveHour || merged.weekly != claudeUsage?.weekly { claudeUsage = merged }
+    }
+
+    /// Claude Desktop's Code tab does not run the status line, so its usage comes from Desktop's own local record.
+    func refreshClaudeDesktopUsageIfNeeded() {
+        guard !isDemoMode, readsClaudeDesktopUsage else { return }
+        if let lastClaudeDesktopUsageRefreshAt, Date().timeIntervalSince(lastClaudeDesktopUsageRefreshAt) < 20 { return }
+        lastClaudeDesktopUsageRefreshAt = Date()
+        let reader = claudeDesktopUsageReader
+        Task { [weak self] in
+            guard let sample = await reader.latest() else { return }
+            guard let self, self.readsClaudeDesktopUsage else { return }
+            self.mergeClaudeUsage(
+                fiveHour: ClaudeUsageWindow(usedPercent: sample.fiveHour, resetsAt: nil, observedAt: sample.observedAt),
+                weekly: ClaudeUsageWindow(usedPercent: sample.sevenDay, resetsAt: nil, observedAt: sample.observedAt))
+        }
+    }
+
+    func setReadsClaudeDesktopUsage(_ enabled: Bool) {
+        guard readsClaudeDesktopUsage != enabled else { return }
+        readsClaudeDesktopUsage = enabled
+        UserDefaults.standard.set(enabled, forKey: "readClaudeDesktopUsage")
+        lastClaudeDesktopUsageRefreshAt = nil
+        if enabled {
+            refreshClaudeDesktopUsageIfNeeded()
+        } else {
+            // Keep only figures that came with a reset time from the status line.
+            if let usage = claudeUsage {
+                let five = usage.fiveHour?.resetsAt == nil ? nil : usage.fiveHour
+                let week = usage.weekly?.resetsAt == nil ? nil : usage.weekly
+                claudeUsage = (five == nil && week == nil) ? nil
+                    : ClaudeUsageSnapshot(fiveHour: five, weekly: week, observedAt: usage.observedAt)
+            }
+        }
     }
 
     func refreshClaudeStatusLineState() {

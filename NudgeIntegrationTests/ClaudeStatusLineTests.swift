@@ -153,10 +153,90 @@ final class ClaudeStatusLineTests: XCTestCase {
     func testWindowsDisappearAfterTheirResetTime() {
         let now = Date()
         let snapshot = ClaudeUsageSnapshot(
-            fiveHour: ClaudeUsageWindow(usedPercent: 90, resetsAt: now.addingTimeInterval(-1)),
-            weekly: ClaudeUsageWindow(usedPercent: 10, resetsAt: now.addingTimeInterval(3_600)), observedAt: now)
+            fiveHour: ClaudeUsageWindow(usedPercent: 90, resetsAt: now.addingTimeInterval(-1), observedAt: now),
+            weekly: ClaudeUsageWindow(usedPercent: 10, resetsAt: now.addingTimeInterval(3_600), observedAt: now), observedAt: now)
         XCTAssertNil(snapshot.current(at: now)?.fiveHour)
         XCTAssertEqual(snapshot.current(at: now)?.weekly?.usedPercent, 10)
         XCTAssertNil(snapshot.current(at: now.addingTimeInterval(7_200)))
+    }
+}
+
+final class ClaudeStatusLineIngressTests: XCTestCase {
+    func testStatusSampleReachesUsageHandlerAndNeverCreatesASession() async throws {
+        let envelope = try ClaudeStatusLineAdapter().envelope(from: Data(
+            #"{"session_id":"s1","rate_limits":{"five_hour":{"used_percentage":12,"resets_at":1999999999}}}"#.utf8))
+        let usage = expectation(description: "usage")
+        let snapshots = SnapshotCounter()
+        let ingress = CodexEventIngress(monitor: CodexEventMonitor(), onUsage: { received in
+            XCTAssertEqual(received.usage?.fiveHour?.usedPercent, 12)
+            usage.fulfill()
+        }, onSnapshot: { _, _, _ in await snapshots.bump() })
+        ingress.submit(envelope)
+        await fulfillment(of: [usage], timeout: 2)
+        let snapshot = await ingress.snapshotAfterPendingEvents()
+        XCTAssertTrue(snapshot.activeSessions.isEmpty)
+        let count = await snapshots.value
+        XCTAssertEqual(count, 0)
+    }
+}
+
+private actor SnapshotCounter {
+    var value = 0
+    func bump() { value += 1 }
+}
+
+final class ClaudeDesktopUsageReaderTests: XCTestCase {
+    private var directory: URL!
+    private var file: URL!
+
+    override func setUpWithError() throws {
+        directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nudge-desktop-usage-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        file = directory.appendingPathComponent("plan-usage-history.json")
+    }
+
+    override func tearDownWithError() throws { try? FileManager.default.removeItem(at: directory) }
+
+    private func write(_ json: String) throws { try Data(json.utf8).write(to: file) }
+
+    func testReadsNewestSampleAndNeverExposesTheOrganization() async throws {
+        try write(#"{"version":1,"samples":[{"t":1700000100000,"org":"ORG-SECRET","u":{"fh":30,"sd":60}},{"t":1700000200000,"org":"ORG-SECRET","u":{"fh":31,"sd":61}},{"t":1700000000000,"org":"x","u":{"fh":1,"sd":2}}]}"#)
+        let latest = await ClaudeDesktopUsageReader(file: file).latest()
+        let sample = try XCTUnwrap(latest)
+        XCTAssertEqual(sample.fiveHour, 31)
+        XCTAssertEqual(sample.sevenDay, 61)
+        XCTAssertEqual(sample.observedAt, Date(timeIntervalSince1970: 1_700_000_200))
+        XCTAssertFalse(String(describing: sample).contains("ORG-SECRET"))
+    }
+
+    func testSecondsEpochMissingGarbageAndOutOfRangeYieldNothing() async throws {
+        let reader = ClaudeDesktopUsageReader(file: file)
+        let none = await reader.latest()
+        XCTAssertNil(none)
+        try write(#"{"samples":[{"t":1700000200,"org":"o","u":{"fh":5,"sd":6}}]}"#)
+        let seconds = await reader.latest()
+        XCTAssertEqual(seconds?.observedAt, Date(timeIntervalSince1970: 1_700_000_200))
+        try write("not json at all, but longer")
+        let garbage = await reader.latest()
+        XCTAssertNil(garbage)
+        try write(#"{"samples":[{"t":1700000200,"org":"o","u":{"fh":500,"sd":6}}]}"#)
+        let range = await reader.latest()
+        XCTAssertNil(range)
+    }
+
+    func testRefusesOversizedFiles() async throws {
+        try write(String(repeating: " ", count: ClaudeDesktopUsageReader.maximumFileBytes + 1))
+        let sample = await ClaudeDesktopUsageReader(file: file).latest()
+        XCTAssertNil(sample)
+    }
+
+    func testWindowsWithoutResetTimeExpireByAge() {
+        let now = Date()
+        let fresh = ClaudeUsageWindow(usedPercent: 10, resetsAt: nil, observedAt: now.addingTimeInterval(-3_600))
+        let old = ClaudeUsageWindow(usedPercent: 10, resetsAt: nil, observedAt: now.addingTimeInterval(-7 * 3_600))
+        let snapshot = ClaudeUsageSnapshot(fiveHour: old, weekly: fresh, observedAt: now)
+        XCTAssertNil(snapshot.current(at: now)?.fiveHour)
+        XCTAssertEqual(snapshot.current(at: now)?.weekly?.usedPercent, 10)
     }
 }

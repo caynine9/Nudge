@@ -192,6 +192,7 @@ struct NotchRootView: View {
             guard displaysUsageLimits, !isDemo else { return }
             while !Task.isCancelled {
                 appState.refreshCodexUsageIfNeeded()
+                appState.refreshClaudeDesktopUsageIfNeeded()
                 do { try await Task.sleep(for: .seconds(300)) }
                 catch { return }
             }
@@ -732,13 +733,9 @@ struct NotchRootView: View {
             if let claude {
                 if showsCodex { usageSeparator }
                 ProviderGlyph(provider: .claude, size: 16)
-                if let five = claude.fiveHour {
-                    liveUsageWindow("5h", window: CodexUsageWindow(usedPercent: five.usedPercent, resetsAt: five.resetsAt), showsReset: showsReset)
-                }
+                if let five = claude.fiveHour { claudeUsageWindow("5h", window: five, showsReset: showsReset) }
                 if claude.fiveHour != nil, claude.weekly != nil { usageSeparator }
-                if let week = claude.weekly {
-                    liveUsageWindow("7d", window: CodexUsageWindow(usedPercent: week.usedPercent, resetsAt: week.resetsAt), showsReset: showsReset)
-                }
+                if let week = claude.weekly { claudeUsageWindow("7d", window: week, showsReset: showsReset) }
             }
         }
         .font(NotchType.readable(11))
@@ -785,7 +782,9 @@ struct NotchRootView: View {
         }
         let claudeText = appState.claudeUsage?.current().map { claude -> String in
             func part(_ name: String, _ window: ClaudeUsageWindow?) -> String? {
-                window.map { "\(name): \($0.usedPercent) percent used, resets at \($0.resetsAt.formatted(date: .omitted, time: .shortened))" }
+                window.map { w in
+                    "\(name): \(w.usedPercent) percent used" + (w.resetsAt.map { ", resets at \($0.formatted(date: .omitted, time: .shortened))" } ?? "")
+                }
             }
             return "Claude usage. " + [part("5-hour window", claude.fiveHour), part("Weekly window", claude.weekly)]
                 .compactMap { $0 }.joined(separator: ". ") + "."
@@ -822,6 +821,19 @@ struct NotchRootView: View {
                 .foregroundStyle(NotchPalette.green)
             if showsReset {
                 Text(window.resetsAt, style: .relative)
+                    .foregroundStyle(NotchPalette.secondary)
+            }
+        }
+    }
+
+    private func claudeUsageWindow(_ label: String, window: ClaudeUsageWindow, showsReset: Bool) -> some View {
+        HStack(spacing: 4) {
+            Text(label).foregroundStyle(.white.opacity(0.90))
+            Text("\(window.usedPercent)%")
+                .fontWeight(.medium)
+                .foregroundStyle(NotchPalette.green)
+            if showsReset, let resetsAt = window.resetsAt {
+                Text(resetsAt, style: .relative)
                     .foregroundStyle(NotchPalette.secondary)
             }
         }

@@ -123,6 +123,12 @@ struct PlaygroundMenuView: View {
             ))
             Text("Reads only title fields from Claude's local session records. Off: names come from /rename only.")
                 .font(.caption)
+            Toggle("Show Claude Desktop usage", isOn: Binding(
+                get: { appState.readsClaudeDesktopUsage },
+                set: { appState.setReadsClaudeDesktopUsage($0) }
+            ))
+            Text("Reads only the usage percentages Claude Desktop records locally (no reset time).")
+                .font(.caption)
             Divider()
             Text(appState.isClaudeStatusLineInstalled ? "Claude usage: on" : "Claude usage: off")
                 .font(.caption)

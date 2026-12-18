@@ -140,7 +140,15 @@ private struct ToolActivityJSONKey: CodingKey {
 /// omits them until the first API response, and a window past its reset time is no longer true.
 struct ClaudeUsageWindow: Equatable, Sendable {
     let usedPercent: Int
-    let resetsAt: Date
+    /// Known from the status line; Claude Desktop's local record only has a percentage.
+    let resetsAt: Date?
+    let observedAt: Date
+
+    /// Without a reset time a figure can only be trusted for a while after it was observed.
+    func isCurrent(at date: Date, maximumAge: TimeInterval) -> Bool {
+        if let resetsAt { return resetsAt > date }
+        return date.timeIntervalSince(observedAt) <= maximumAge
+    }
 }
 
 struct ClaudeUsageSnapshot: Equatable, Sendable {
@@ -148,9 +156,12 @@ struct ClaudeUsageSnapshot: Equatable, Sendable {
     var weekly: ClaudeUsageWindow?
     var observedAt: Date
 
+    static let fiveHourMaximumAge: TimeInterval = 6 * 3_600
+    static let weeklyMaximumAge: TimeInterval = 24 * 3_600
+
     func current(at date: Date = Date()) -> ClaudeUsageSnapshot? {
-        let five = fiveHour.flatMap { $0.resetsAt > date ? $0 : nil }
-        let week = weekly.flatMap { $0.resetsAt > date ? $0 : nil }
+        let five = fiveHour.flatMap { $0.isCurrent(at: date, maximumAge: Self.fiveHourMaximumAge) ? $0 : nil }
+        let week = weekly.flatMap { $0.isCurrent(at: date, maximumAge: Self.weeklyMaximumAge) ? $0 : nil }
         guard five != nil || week != nil else { return nil }
         return ClaudeUsageSnapshot(fiveHour: five, weekly: week, observedAt: observedAt)
     }

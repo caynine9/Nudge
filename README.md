@@ -45,6 +45,8 @@ Current personal builds use an ad-hoc signature and aren't notarized, so macOS m
 
 Nudge uses local **hooks**: small event handlers that tell it when Codex activity changes.
 
+> **Claude Code (experimental):** open **Claude Code hooks** in the menu to register Nudge's hooks in `~/.claude/settings.json`. Nudge only mirrors activity; decisions stay in Claude. Claude runs hooks only after you trust the workspace, so restart running sessions after installing. Live Desktop/CLI verification is still pending.
+
 1. Open **Codex hooks** in Nudge's menu and choose **Host configuration**: Desktop or CLI.
 2. Check the configuration path. For a custom folder or `CODEX_HOME`, use **Choose configuration folder…**. Desktop and CLI may use different locations.
 3. Select **Install or refresh hooks** and confirm the installation.

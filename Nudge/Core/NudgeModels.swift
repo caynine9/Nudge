@@ -136,6 +136,26 @@ private struct ToolActivityJSONKey: CodingKey {
     init?(intValue: Int) { self.stringValue = String(intValue); self.intValue = intValue }
 }
 
+/// Claude plan usage as last reported by the status line. Windows are optional because Claude
+/// omits them until the first API response, and a window past its reset time is no longer true.
+struct ClaudeUsageWindow: Equatable, Sendable {
+    let usedPercent: Int
+    let resetsAt: Date
+}
+
+struct ClaudeUsageSnapshot: Equatable, Sendable {
+    var fiveHour: ClaudeUsageWindow?
+    var weekly: ClaudeUsageWindow?
+    var observedAt: Date
+
+    func current(at date: Date = Date()) -> ClaudeUsageSnapshot? {
+        let five = fiveHour.flatMap { $0.resetsAt > date ? $0 : nil }
+        let week = weekly.flatMap { $0.resetsAt > date ? $0 : nil }
+        guard five != nil || week != nil else { return nil }
+        return ClaudeUsageSnapshot(fiveHour: five, weekly: week, observedAt: observedAt)
+    }
+}
+
 struct ActivitySnapshot: Equatable, Sendable {
     let sessionID: String
     let turnID: String

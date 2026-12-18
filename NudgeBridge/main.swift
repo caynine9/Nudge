@@ -4,6 +4,7 @@ import Foundation
 let arguments = ProcessInfo.processInfo.arguments
 if let providerFlag = arguments.firstIndex(of: "--provider"), arguments.indices.contains(providerFlag + 1),
    arguments[providerFlag + 1] == "claude" {
+    if arguments.contains("--statusline") { runClaudeStatusLine() }
     runClaudeHook()
 }
 guard let eventFlag = arguments.firstIndex(of: "--event"),
@@ -55,6 +56,59 @@ finish(includeNeutralJSON: event == .stop)
         }
     }
     finish(includeNeutralJSON: false)
+}
+
+/// Claude status line mode. Forwards a usage sample to Nudge, then (when Nudge replaced a status
+/// line the user already had) runs that original command with the same input and passes its output
+/// through, so the visible status line is unchanged. Never fails the status line because of Nudge.
+@MainActor func runClaudeStatusLine() -> Never {
+    let arguments = ProcessInfo.processInfo.arguments
+    let start = DispatchTime.now().uptimeNanoseconds
+    let input = (try? readStandardInput(deadline: start + 400_000_000)) ?? Data()
+    let forwardBudget = min(0.15, remainingSeconds(until: start + 400_000_000))
+    if !input.isEmpty, forwardBudget > 0,
+       let envelope = try? ClaudeStatusLineAdapter().envelope(from: input) {
+        try? UnixSocketTransport.send(envelope, to: socketPath, timeout: forwardBudget)
+    }
+    if let flag = arguments.firstIndex(of: "--chain-file"), arguments.indices.contains(flag + 1),
+       let command = ClaudeStatusLineChain.command(atPath: arguments[flag + 1]) {
+        let output = runChainedStatusLine(command, input: input, timeout: 1.5)
+        if !output.isEmpty { FileHandle.standardOutput.write(output) }
+    }
+    finish(includeNeutralJSON: false)
+}
+
+func runChainedStatusLine(_ command: String, input: Data, timeout: TimeInterval) -> Data {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/bin/sh")
+    process.arguments = ["-c", command]
+    let stdin = Pipe(), stdout = Pipe()
+    process.standardInput = stdin
+    process.standardOutput = stdout
+    process.standardError = FileHandle.nullDevice
+    do { try process.run() } catch { return Data() }
+    DispatchQueue.global().async {
+        try? stdin.fileHandleForWriting.write(contentsOf: input)
+        try? stdin.fileHandleForWriting.close()
+    }
+    let reader = DispatchQueue(label: "nudge.statusline.read")
+    var collected = Data()
+    let group = DispatchGroup()
+    group.enter()
+    reader.async {
+        while collected.count <= 64 * 1024 {
+            guard let chunk = try? stdout.fileHandleForReading.read(upToCount: 4096), !chunk.isEmpty else { break }
+            collected.append(chunk)
+        }
+        group.leave()
+    }
+    if group.wait(timeout: .now() + timeout) == .timedOut {
+        process.terminate()
+        _ = group.wait(timeout: .now() + 0.2)
+        return Data()
+    }
+    process.waitUntilExit()
+    return collected
 }
 
 func remainingSeconds(until deadline: UInt64) -> TimeInterval {

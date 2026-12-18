@@ -32,6 +32,9 @@ final class AppState: ObservableObject {
     @Published private(set) var activeSessions: [ActivitySnapshot] = []
     @Published private(set) var sessionTitles: [String: String] = [:]
     @Published private(set) var codexUsage: CodexUsageSnapshot?
+    /// Claude plan usage from the status line sampler. In memory only; each window hides itself once its reset time passes.
+    @Published private(set) var claudeUsage: ClaudeUsageSnapshot?
+    @Published private(set) var isClaudeStatusLineInstalled = false
     @Published private(set) var isCodexUsageLoading = false
     @Published private(set) var isCodexUsageUnavailable = false
     @Published private(set) var selectedLiveSessionID: String?
@@ -568,6 +571,7 @@ final class AppState: ObservableObject {
 
     func refreshClaudeConfigurationPath() {
         claudeConfigurationPath = claudeConfigurationTarget().file.path
+        refreshClaudeStatusLineState()
     }
 
     func chooseClaudeConfigurationFolder() {
@@ -587,6 +591,79 @@ final class AppState: ObservableObject {
                 self.refreshClaudeConfigurationPath()
                 self.integrationStatus = "Selected Claude config folder saved. Review its effective settings before installing."
             }
+        }
+    }
+
+    /// Applies a validated usage sample. A window is replaced only by a newer observation.
+    func applyClaudeUsage(_ envelope: WireEnvelope) {
+        guard envelope.provider == .claude, envelope.event == .statusSample, let usage = envelope.usage else { return }
+        let observed = Date(timeIntervalSince1970: TimeInterval(envelope.observedAtMilliseconds) / 1_000)
+        func window(_ wire: WireUsageWindow?) -> ClaudeUsageWindow? {
+            wire.map { ClaudeUsageWindow(usedPercent: $0.usedPercent,
+                                        resetsAt: Date(timeIntervalSince1970: TimeInterval($0.resetsAtMilliseconds) / 1_000)) }
+        }
+        let merged = ClaudeUsageSnapshot(fiveHour: window(usage.fiveHour) ?? claudeUsage?.fiveHour,
+                                         weekly: window(usage.sevenDay) ?? claudeUsage?.weekly,
+                                         observedAt: observed)
+        if merged != claudeUsage { claudeUsage = merged }
+    }
+
+    func refreshClaudeStatusLineState() {
+        let target = claudeConfigurationTarget()
+        Task.detached(priority: .utility) { [weak self] in
+            let installed = ClaudeStatusLineInstaller(target: target,
+                                                      helperPath: BridgeHelperInstaller().installedHelperURL).isInstalled()
+            await MainActor.run { if self?.isClaudeStatusLineInstalled != installed { self?.isClaudeStatusLineInstalled = installed } }
+        }
+    }
+
+    func installClaudeStatusLine() {
+        let target = claudeConfigurationTarget()
+        if let issue = target.resolutionIssue { integrationStatus = issue; return }
+        guard confirmHookChange(
+            title: "Show Claude usage in Nudge?",
+            message: "Claude Code only exposes plan usage (5-hour and weekly limits) to its status line, so Nudge will set its helper as the statusLine in:\n\(target.file.path)\n\nIf you already have a statusLine, Nudge saves it privately and keeps running it, so what you see in Claude does not change; Remove restores it. The file is backed up first and a malformed file is never modified. Only the two usage percentages and reset times are read; nothing else from the status line input is kept. Restart running Claude sessions afterwards."
+        ) else { return }
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let result: HookInstallResult
+            do {
+                let helper = try BridgeHelperInstaller().install()
+                result = ClaudeStatusLineInstaller(target: target, helperPath: helper).install()
+            } catch {
+                result = .failed(error.localizedDescription)
+            }
+            await MainActor.run {
+                self?.setIntegrationStatus(Self.claudeStatusLineMessage(for: result))
+                self?.refreshClaudeStatusLineState()
+            }
+        }
+    }
+
+    func removeClaudeStatusLine() {
+        let target = claudeConfigurationTarget()
+        if let issue = target.resolutionIssue { integrationStatus = issue; return }
+        guard confirmHookChange(
+            title: "Stop showing Claude usage?",
+            message: "Nudge will restore your previous statusLine (or remove its own) in:\n\(target.file.path)\n\nA private exact backup is created before the change."
+        ) else { return }
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let helper = BridgeHelperInstaller().installedHelperURL
+            let result = ClaudeStatusLineInstaller(target: target, helperPath: helper).uninstall()
+            await MainActor.run {
+                self?.setIntegrationStatus(Self.claudeStatusLineMessage(for: result))
+                if result == .removed { self?.claudeUsage = nil }
+                self?.refreshClaudeStatusLineState()
+            }
+        }
+    }
+
+    private static func claudeStatusLineMessage(for result: HookInstallResult) -> String {
+        switch result {
+        case .installed: "Claude usage sampler registered. Restart running Claude sessions; usage appears after Claude's next response."
+        case .removed: "Claude status line restored."
+        case .alreadyInstalled: "The Claude usage sampler was already registered."
+        case .notInstalled: "Nudge's status line was not found in the selected Claude settings."
+        default: claudeMessage(for: result)
         }
     }
 

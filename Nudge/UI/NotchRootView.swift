@@ -708,20 +708,37 @@ struct NotchRootView: View {
     }
 
     private var usageLimits: some View {
-        HStack(spacing: 8) {
-            codexUsageIcon
-            if isDemo {
-                usageWindow(PlaygroundScenario.fiveHourUsage)
-                usageSeparator
-                usageWindow(PlaygroundScenario.weeklyUsage)
-            } else if let usage = appState.codexUsage {
-                liveUsageWindow("5h", window: usage.fiveHour)
-                usageSeparator
-                liveUsageWindow("7d", window: usage.weekly)
-            } else {
-                unavailableUsageWindow("5h")
-                usageSeparator
-                unavailableUsageWindow("7d")
+        let claude = isDemo ? nil : appState.claudeUsage?.current()
+        // Codex stays the default strip; Claude joins it, or replaces the empty Codex placeholder.
+        let showsCodex = isDemo || appState.codexUsage != nil || claude == nil
+        let showsReset = !(showsCodex && appState.codexUsage != nil && claude != nil)
+        return HStack(spacing: 8) {
+            if showsCodex {
+                codexUsageIcon
+                if isDemo {
+                    usageWindow(PlaygroundScenario.fiveHourUsage)
+                    usageSeparator
+                    usageWindow(PlaygroundScenario.weeklyUsage)
+                } else if let usage = appState.codexUsage {
+                    liveUsageWindow("5h", window: usage.fiveHour, showsReset: showsReset)
+                    usageSeparator
+                    liveUsageWindow("7d", window: usage.weekly, showsReset: showsReset)
+                } else {
+                    unavailableUsageWindow("5h")
+                    usageSeparator
+                    unavailableUsageWindow("7d")
+                }
+            }
+            if let claude {
+                if showsCodex { usageSeparator }
+                ProviderGlyph(provider: .claude, size: 16)
+                if let five = claude.fiveHour {
+                    liveUsageWindow("5h", window: CodexUsageWindow(usedPercent: five.usedPercent, resetsAt: five.resetsAt), showsReset: showsReset)
+                }
+                if claude.fiveHour != nil, claude.weekly != nil { usageSeparator }
+                if let week = claude.weekly {
+                    liveUsageWindow("7d", window: CodexUsageWindow(usedPercent: week.usedPercent, resetsAt: week.resetsAt), showsReset: showsReset)
+                }
             }
         }
         .font(NotchType.readable(11))
@@ -753,6 +770,9 @@ struct NotchRootView: View {
 
     private var usageHelpText: String {
         if isDemo { return "Demo usage: percentage used · time until reset" }
+        if appState.claudeUsage?.current() != nil {
+            return "Live usage: percentage used · Claude figures update after each Claude response"
+        }
         if appState.codexUsage != nil { return "Live Codex usage: percentage used · time until reset" }
         if appState.isCodexUsageLoading { return "Loading Codex usage…" }
         if appState.isCodexUsageUnavailable { return "Codex usage is unavailable. Check your Codex sign-in." }
@@ -763,14 +783,23 @@ struct NotchRootView: View {
         if isDemo {
             return "Demo usage. 5-hour window: \(PlaygroundScenario.fiveHourUsage.usedPercent) percent used, resets in \(PlaygroundScenario.fiveHourUsage.accessibilityReset). Weekly window: \(PlaygroundScenario.weeklyUsage.usedPercent) percent used, resets in \(PlaygroundScenario.weeklyUsage.accessibilityReset)."
         }
+        let claudeText = appState.claudeUsage?.current().map { claude -> String in
+            func part(_ name: String, _ window: ClaudeUsageWindow?) -> String? {
+                window.map { "\(name): \($0.usedPercent) percent used, resets at \($0.resetsAt.formatted(date: .omitted, time: .shortened))" }
+            }
+            return "Claude usage. " + [part("5-hour window", claude.fiveHour), part("Weekly window", claude.weekly)]
+                .compactMap { $0 }.joined(separator: ". ") + "."
+        }
         guard let usage = appState.codexUsage else {
+            if let claudeText { return claudeText }
             if appState.isCodexUsageLoading { return "Loading Codex usage." }
             if appState.isCodexUsageUnavailable { return "Codex usage unavailable. Check your Codex sign-in." }
             return "Codex usage loads while the monitor is open."
         }
         let fiveHourReset = usage.fiveHour.resetsAt.formatted(date: .omitted, time: .shortened)
         let weeklyReset = usage.weekly.resetsAt.formatted(date: .omitted, time: .shortened)
-        return "Codex usage. 5-hour window: \(usage.fiveHour.usedPercent) percent used, resets at \(fiveHourReset). Weekly window: \(usage.weekly.usedPercent) percent used, resets at \(weeklyReset)."
+        let codexText = "Codex usage. 5-hour window: \(usage.fiveHour.usedPercent) percent used, resets at \(fiveHourReset). Weekly window: \(usage.weekly.usedPercent) percent used, resets at \(weeklyReset)."
+        return claudeText.map { codexText + " " + $0 } ?? codexText
     }
 
     private func usageWindow(_ window: PlaygroundScenario.UsageWindow) -> some View {
@@ -785,14 +814,16 @@ struct NotchRootView: View {
         .accessibilityLabel("Demo \(window.accessibilityName): \(window.usedPercent) percent used, resets in \(window.accessibilityReset)")
     }
 
-    private func liveUsageWindow(_ label: String, window: CodexUsageWindow) -> some View {
+    private func liveUsageWindow(_ label: String, window: CodexUsageWindow, showsReset: Bool = true) -> some View {
         HStack(spacing: 4) {
             Text(label).foregroundStyle(.white.opacity(0.90))
             Text("\(window.usedPercent)%")
                 .fontWeight(.medium)
                 .foregroundStyle(NotchPalette.green)
-            Text(window.resetsAt, style: .relative)
-                .foregroundStyle(NotchPalette.secondary)
+            if showsReset {
+                Text(window.resetsAt, style: .relative)
+                    .foregroundStyle(NotchPalette.secondary)
+            }
         }
     }
 

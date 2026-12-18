@@ -213,7 +213,7 @@ struct CodexHookInstaller {
         return provider == .codex && value == "\(command) PermissionRequest --permission-actions"
     }
 
-    private static func ensureDirectory(_ url: URL, mode: mode_t) throws {
+    static func ensureDirectory(_ url: URL, mode: mode_t) throws {
         var info = stat()
         if lstat(url.path, &info) == 0 {
             guard (info.st_mode & S_IFMT) == S_IFDIR, info.st_uid == getuid() else { throw FileMutationError.permissionDenied }
@@ -224,14 +224,14 @@ struct CodexHookInstaller {
         guard chmod(url.path, mode) == 0 else { throw FileMutationError.permissionDenied }
     }
 
-    private static func lockFile(_ url: URL) throws -> Int32 {
+    static func lockFile(_ url: URL) throws -> Int32 {
         let descriptor = open(url.path, O_CREAT | O_RDWR | O_NOFOLLOW, mode_t(S_IRUSR | S_IWUSR))
         guard descriptor >= 0 else { throw FileMutationError.permissionDenied }
         guard flock(descriptor, LOCK_EX) == 0 else { Darwin.close(descriptor); throw FileMutationError.permissionDenied }
         return descriptor
     }
 
-    private static func readRegularFileIfPresent(_ url: URL) throws -> Data? {
+    static func readRegularFileIfPresent(_ url: URL) throws -> Data? {
         var info = stat()
         guard lstat(url.path, &info) == 0 else {
             if errno == ENOENT { return nil }
@@ -260,7 +260,7 @@ struct CodexHookInstaller {
         return data
     }
 
-    private static func compareAndReplace(_ data: Data, at url: URL, expected: Data?) throws {
+    static func compareAndReplace(_ data: Data, at url: URL, expected: Data?) throws {
         let current = try readRegularFileIfPresent(url)
         guard current == expected else { throw FileMutationError.conflict }
         let parent = url.deletingLastPathComponent()
@@ -292,7 +292,7 @@ struct CodexHookInstaller {
         try? FileManager.default.attributesOfItem(atPath: url.path)
     }
 
-    private static func createBackup(_ data: Data, label: String, directory override: URL?) throws -> String {
+    static func createBackup(_ data: Data, label: String, directory override: URL?) throws -> String {
         let appSupport = override ?? FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/Nudge/Backups", isDirectory: true)
         try ensureDirectory(appSupport.deletingLastPathComponent(), mode: 0o700)
@@ -322,4 +322,4 @@ struct CodexHookInstaller {
 
 }
 
-private enum FileMutationError: Error { case permissionDenied, malformed, conflict }
+enum FileMutationError: Error { case permissionDenied, malformed, conflict }

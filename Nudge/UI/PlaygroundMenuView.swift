@@ -123,6 +123,12 @@ struct PlaygroundMenuView: View {
             ))
             Text("Reads only title fields from Claude's local session records. Off: names come from /rename only.")
                 .font(.caption)
+            Divider()
+            Text(appState.isClaudeStatusLineInstalled ? "Claude usage: on" : "Claude usage: off")
+                .font(.caption)
+            Button("Show Claude usage in Nudge…") { appState.installClaudeStatusLine() }
+            Button("Stop showing Claude usage…") { appState.removeClaudeStatusLine() }
+            Divider()
             Button("Choose configuration folder…") { appState.chooseClaudeConfigurationFolder() }
             if target.confidence == "user-selected" {
                 Button("Use default candidate") { appState.resetClaudeConfigurationFolder() }

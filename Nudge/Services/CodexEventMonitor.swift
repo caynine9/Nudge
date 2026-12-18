@@ -17,6 +17,8 @@ actor CodexEventMonitor {
         now: Date = Date(),
         monotonicNow: UInt64 = DispatchTime.now().uptimeNanoseconds
     ) -> ActivityMonitorSnapshot {
+        // Usage samples are routed to the usage store before they reach the monitor; never a session event.
+        guard envelope.event != .statusSample else { return monitorSnapshot(at: now) }
         let event = Self.event(from: envelope)
         pruneRecentEvents(at: monotonicNow)
 
@@ -113,7 +115,7 @@ actor CodexEventMonitor {
             kind = .turnFailed
         case .sessionEnd:
             kind = .lifecycleEnded
-        case .idlePrompt:
+        case .idlePrompt, .statusSample:
             kind = .idleNotice
         }
         return NudgeEvent(sessionID: envelope.namespacedSessionID, turnID: envelope.turnID, observedAt: date,

@@ -73,7 +73,7 @@ struct CodexHookAdapter {
                     )
                 }
             }
-        case .stopFailure, .sessionEnd, .idlePrompt:
+        case .stopFailure, .sessionEnd, .idlePrompt, .statusSample:
             // Provider-normalized Claude events; Codex hooks never register them.
             throw HookPayloadError.invalidShape
         case .permissionRequest:

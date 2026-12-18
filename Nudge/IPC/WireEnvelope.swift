@@ -13,11 +13,46 @@ enum CodexHookEvent: String, CaseIterable, Codable, Sendable {
     case stopFailure = "StopFailure"
     case sessionEnd = "SessionEnd"
     case idlePrompt = "IdlePrompt"
+    /// Plan usage reported by Claude's status line. Carries no session activity.
+    case statusSample = "StatusSample"
 
     /// The events Nudge registers in a Codex hooks.json. Never derive this from `allCases`.
     static let codexInstallable: [CodexHookEvent] = [
         .sessionStart, .userPromptSubmit, .preToolUse, .postToolUse, .permissionRequest, .stop, .interrupt
     ]
+}
+
+/// One rate-limit window reported by the host. The percentage is a whole number, 0 to 100.
+struct WireUsageWindow: Codable, Equatable, Sendable {
+    let usedPercent: Int
+    let resetsAtMilliseconds: Int64
+
+    enum CodingKeys: String, CodingKey {
+        case usedPercent = "used_percent"
+        case resetsAtMilliseconds = "resets_at_ms"
+    }
+
+    func validate() throws {
+        guard (0...100).contains(usedPercent), resetsAtMilliseconds >= 0 else { throw WireError.malformedPayload }
+    }
+}
+
+struct WireUsage: Codable, Equatable, Sendable {
+    let fiveHour: WireUsageWindow?
+    let sevenDay: WireUsageWindow?
+
+    enum CodingKeys: String, CodingKey {
+        case fiveHour = "five_hour"
+        case sevenDay = "seven_day"
+    }
+
+    var isEmpty: Bool { fiveHour == nil && sevenDay == nil }
+
+    func validate() throws {
+        guard !isEmpty else { throw WireError.missingRequiredField }
+        try fiveHour?.validate()
+        try sevenDay?.validate()
+    }
 }
 
 struct WireEnvelope: Codable, Equatable, Sendable {
@@ -44,6 +79,8 @@ struct WireEnvelope: Codable, Equatable, Sendable {
     let hostHint: String?
     /// Custom session title the host reported (Claude only). Bounded and control-free.
     let sessionTitle: String?
+    /// Plan usage sample; only valid on a Claude `StatusSample`.
+    let usage: WireUsage?
     static let maximumTitleBytes = 120
 
     static let allowedHostHints: Set<String> = [
@@ -65,12 +102,13 @@ struct WireEnvelope: Codable, Equatable, Sendable {
         case tool, toolName = "tool_name", interaction
         case hostHint = "host_hint"
         case sessionTitle = "session_title"
+        case usage
     }
 
     init(schemaVersion: Int, source: String, event: CodexHookEvent, sessionID: String, turnID: String?,
          observedAtMilliseconds: Int64, projectLabel: String?, toolCallID: String?, tool: ToolActivity?,
          toolName: String? = nil, interaction: WireInteraction? = nil, hostHint: String? = nil,
-         sessionTitle: String? = nil) {
+         sessionTitle: String? = nil, usage: WireUsage? = nil) {
         self.schemaVersion = schemaVersion
         self.source = source
         self.event = event
@@ -84,13 +122,14 @@ struct WireEnvelope: Codable, Equatable, Sendable {
         self.interaction = interaction
         self.hostHint = hostHint
         self.sessionTitle = sessionTitle
+        self.usage = usage
     }
 
     init(from decoder: Decoder) throws {
         let dynamic = try decoder.container(keyedBy: JSONDynamicCodingKey.self)
         let allowed: Set<String> = ["schema_version", "source", "event", "session_id", "turn_id",
                                     "observed_at_ms", "project_label", "tool_call_id", "tool",
-                                    "tool_name", "interaction", "host_hint", "session_title"]
+                                    "tool_name", "interaction", "host_hint", "session_title", "usage"]
         guard Set(dynamic.allKeys.map(\.stringValue)).isSubset(of: allowed) else {
             throw WireError.malformedPayload
         }
@@ -108,6 +147,7 @@ struct WireEnvelope: Codable, Equatable, Sendable {
         interaction = try container.decodeIfPresent(WireInteraction.self, forKey: .interaction)
         hostHint = try container.decodeIfPresent(String.self, forKey: .hostHint)
         sessionTitle = try container.decodeIfPresent(String.self, forKey: .sessionTitle)
+        usage = try container.decodeIfPresent(WireUsage.self, forKey: .usage)
     }
 
     func validate() throws {
@@ -121,6 +161,13 @@ struct WireEnvelope: Codable, Equatable, Sendable {
             guard CodexHookEvent.codexInstallable.contains(event), hostHint == nil, sessionTitle == nil else {
                 throw WireError.invalidEvent
             }
+        }
+        if event == .statusSample {
+            guard let usage, turnID == nil, toolCallID == nil, tool == nil, toolName == nil,
+                  interaction == nil, sessionTitle == nil else { throw WireError.malformedPayload }
+            try usage.validate()
+        } else {
+            guard usage == nil else { throw WireError.malformedPayload }
         }
         if let sessionTitle {
             guard !sessionTitle.isEmpty, sessionTitle.utf8.count <= Self.maximumTitleBytes,
@@ -180,7 +227,7 @@ struct WireEnvelope: Codable, Equatable, Sendable {
                   interaction?.kind == .permission else { throw WireError.missingRequiredField }
         case .userPromptSubmit, .stop, .interrupt, .stopFailure, .idlePrompt:
             guard turnID != nil else { throw WireError.missingRequiredField }
-        case .sessionStart, .sessionEnd:
+        case .sessionStart, .sessionEnd, .statusSample:
             break
         }
         let encoder = JSONEncoder()

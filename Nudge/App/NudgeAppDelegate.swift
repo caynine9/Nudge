@@ -36,6 +36,8 @@ final class NudgeAppDelegate: NSObject, NSApplicationDelegate {
         let claudeTitleReader = ClaudeTitleReader()
         let ingress = CodexEventIngress(monitor: monitor, preprocess: { envelope in
             await broker.reconcile(envelope)
+        }, onUsage: { envelope in
+            await MainActor.run { AppState.shared.applyClaudeUsage(envelope) }
         }) { snapshot, event, sessionID in
             // Claude sessions are namespaced; Codex hook coverage and title lookup stay Codex-only.
             let isClaude = sessionID.hasPrefix(AgentProvider.claude.sessionNamespace)

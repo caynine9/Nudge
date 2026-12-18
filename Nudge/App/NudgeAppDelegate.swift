@@ -33,16 +33,37 @@ final class NudgeAppDelegate: NSObject, NSApplicationDelegate {
         let metadataReader = CodexThreadMetadataReader(codexAppURL: NSWorkspace.shared.urlForApplication(
             withBundleIdentifier: CodexHost.desktop.bundleIdentifier))
         state.configureCodexMetadataReader(metadataReader)
+        let claudeTitleReader = ClaudeTitleReader()
         let ingress = CodexEventIngress(monitor: monitor, preprocess: { envelope in
             await broker.reconcile(envelope)
         }) { snapshot, event, sessionID in
             // Claude sessions are namespaced; Codex hook coverage and title lookup stay Codex-only.
             let isClaude = sessionID.hasPrefix(AgentProvider.claude.sessionNamespace)
             let homePaths = await MainActor.run { () -> [String] in
-                AppState.shared.updateLiveSnapshot(snapshot, observedEvent: isClaude ? nil : event)
+                AppState.shared.updateLiveSnapshot(snapshot, observedEvent: event,
+                                                   observedProvider: isClaude ? .claude : .codex)
                 return AppState.shared.codexHomePathsForMetadata()
             }
-            guard !isClaude, snapshot.activeSessions.contains(where: { $0.sessionID == sessionID }) else { return }
+            guard snapshot.activeSessions.contains(where: { $0.sessionID == sessionID }) else { return }
+            if isClaude {
+                // Chat names come from Claude's own records; the first response creates an AI title,
+                // so re-check around turn boundaries only.
+                guard [.sessionStart, .userPromptSubmit, .stop, .stopFailure].contains(event) else { return }
+                Task.detached(priority: .utility) {
+                    let (enabled, home) = await MainActor.run {
+                        (AppState.shared.readsClaudeTitles, AppState.shared.claudeHomeForMetadata())
+                    }
+                    guard enabled else { return }
+                    let rawID = String(sessionID.dropFirst(AgentProvider.claude.sessionNamespace.count))
+                    if let found = await claudeTitleReader.title(
+                        for: rawID, claudeHome: home, forceRefresh: event == .userPromptSubmit || event == .sessionStart) {
+                        await MainActor.run {
+                            AppState.shared.setSessionTitle(found.title, for: sessionID, source: found.source)
+                        }
+                    }
+                }
+                return
+            }
             Task.detached(priority: .utility) {
                 let homes = homePaths.map { URL(fileURLWithPath: $0, isDirectory: true) }
                 if let title = await metadataReader.title(for: sessionID, codexHomes: homes) {

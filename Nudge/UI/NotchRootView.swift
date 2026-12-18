@@ -44,6 +44,9 @@ struct NotchRootView: View {
     private var focusedTitle: String {
         isDemo ? PlaygroundScenario.taskTitle : appState.presentation.snapshot.projectLabel
     }
+    private var providerPrefix: String {
+        isDemo ? "" : "\(appState.presentation.snapshot.provider.title), "
+    }
     private var isNotched: Bool { displayKind == .notch }
     @MainActor
     static func livePermissionHeight(for appState: AppState) -> CGFloat? {
@@ -214,7 +217,7 @@ struct NotchRootView: View {
         .contentShape(Rectangle())
         .onTapGesture { appState.dispatch(.toggleExpanded) }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(focusedTitle), \(displayedPhaseTitle)\(isDemo ? ", demo" : "")")
+        .accessibilityLabel("\(providerPrefix)\(focusedTitle), \(displayedPhaseTitle)\(isDemo ? ", demo" : "")")
         .accessibilityHint("Show all active agent sessions")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { appState.dispatch(.toggleExpanded) }
@@ -231,7 +234,7 @@ struct NotchRootView: View {
             .frame(height: 38)
         }
         .buttonStyle(NotchButtonStyle(tone: .row))
-        .accessibilityLabel("\(focusedTitle), \(displayedPhaseTitle)\(isDemo ? ", demo" : "")")
+        .accessibilityLabel("\(providerPrefix)\(focusedTitle), \(displayedPhaseTitle)\(isDemo ? ", demo" : "")")
     }
 
     private var mascot: some View {
@@ -406,23 +409,22 @@ struct NotchRootView: View {
                     Spacer(minLength: 0)
                 }
             }
-            HStack(spacing: 6) {
-                if appState.presentation.showsSessionList && phase.isAttention {
-                    Button("Back to request") { appState.toggleAttentionSessionList() }
-                        .font(NotchType.readable(11, weight: .medium))
-                        .foregroundStyle(NotchPalette.cyan)
-                        .buttonStyle(.plain)
-                } else {
-                    Text(Set(appState.activeSessions.map(\.provider)) == [.claude] ? "Claude Code"
-                         : (Set(appState.activeSessions.map(\.provider)).count > 1 ? "Codex · Claude" : "Codex"))
-                    .font(NotchType.readable(11, weight: .medium))
-                    .foregroundStyle(NotchPalette.secondary)
+            // The list is provider-neutral: no provider title. The row only appears when it has
+            // something to say (return from the attention list, or navigation feedback).
+            if (appState.presentation.showsSessionList && phase.isAttention) || appState.navigationIssue != nil {
+                HStack(spacing: 6) {
+                    if appState.presentation.showsSessionList && phase.isAttention {
+                        Button("Back to request") { appState.toggleAttentionSessionList() }
+                            .font(NotchType.readable(11, weight: .medium))
+                            .foregroundStyle(NotchPalette.cyan)
+                            .buttonStyle(.plain)
+                    }
+                    navigationFeedbackButton
+                    Spacer(minLength: 0)
                 }
-                navigationFeedbackButton
-                Spacer(minLength: 0)
             }
             if liveSessionsForDisplay.isEmpty {
-                Text("Waiting for local Codex or Claude activity.")
+                Text("Waiting for agent activity.")
                     .font(NotchType.readable(11))
                     .foregroundStyle(NotchPalette.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -566,6 +568,9 @@ struct NotchRootView: View {
         return Button { appState.openLiveSession(session.sessionID) } label: {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    ProviderGlyph(provider: session.provider, size: 11)
+                        .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
+                        .padding(.trailing, -4)
                     Text(title ?? sessionLabel(for: session))
                         .font(title == nil ? NotchType.code(11) : NotchType.readable(13, weight: .medium))
                         .foregroundStyle(title == nil ? NotchPalette.secondary : .white)
@@ -594,7 +599,7 @@ struct NotchRootView: View {
         .buttonStyle(NotchButtonStyle(tone: .row))
         .disabled(!session.phase.isActive || appState.isOpeningHost)
         .accessibilityHint(session.provider == .codex ? "Open this chat in Codex Desktop." : "Open Claude Desktop. Terminal sessions cannot be routed.")
-        .accessibilityLabel("\(session.projectLabel), \(title ?? sessionLabel(for: session)), \(livePhaseTitle(session.phase))\(session.currentTool.map { ", \($0.summary)" } ?? "")")
+        .accessibilityLabel("\(session.provider.title), \(session.projectLabel), \(title ?? sessionLabel(for: session)), \(livePhaseTitle(session.phase))\(session.currentTool.map { ", \($0.summary)" } ?? "")")
         .accessibilityAddTraits(appState.selectedLiveSessionID == session.sessionID ? .isSelected : [])
     }
 
@@ -609,7 +614,7 @@ struct NotchRootView: View {
             if collisions <= 1 { break }
             length += 1
         }
-        return "\(session.provider == .claude ? "Claude session" : "Session") \(String(scalars.prefix(length)))"
+        return "Session \(String(scalars.prefix(length)))"
     }
 
     private func livePhaseTitle(_ phase: SessionPhase) -> String {

@@ -119,6 +119,7 @@ actor CodexEventMonitor {
         return NudgeEvent(sessionID: envelope.namespacedSessionID, turnID: envelope.turnID, observedAt: date,
                           kind: kind, projectLabel: envelope.projectLabel, toolName: envelope.toolName,
                           interaction: envelope.event == .preToolUse ? interaction : nil,
-                          provider: provider, hostHint: envelope.hostHint)
+                          provider: provider, hostHint: envelope.hostHint,
+                          sessionTitle: envelope.sessionTitle)
     }
 }

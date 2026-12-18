@@ -65,6 +65,43 @@ enum NotchType {
     }
 }
 
+/// Small monochrome-friendly mark that tells Codex and Claude sessions apart. It carries no
+/// meaning that the row's accessibility label does not also state.
+@MainActor
+struct ProviderGlyph: View {
+    let provider: AgentProvider
+    var size: CGFloat = 12
+
+    private static var cache: [AgentProvider: NSImage] = [:]
+
+    private static func image(for provider: AgentProvider) -> NSImage? {
+        if let cached = cache[provider] { return cached }
+        let image: NSImage?
+        switch provider {
+        case .codex:
+            image = Bundle.main.url(forResource: "CodexUsageIcon", withExtension: "png").flatMap { NSImage(contentsOf: $0) }
+        case .claude:
+            image = NSWorkspace.shared.urlForApplication(withBundleIdentifier: ClaudeNavigator.desktopBundleIdentifier)
+                .map { NSWorkspace.shared.icon(forFile: $0.path) }
+        }
+        if let image { cache[provider] = image }
+        return image
+    }
+
+    var body: some View {
+        Group {
+            if let image = Self.image(for: provider) {
+                Image(nsImage: image).resizable().interpolation(.high)
+            } else {
+                Image(systemName: provider == .claude ? "sparkle" : "chevron.left.forwardslash.chevron.right")
+                    .resizable().scaledToFit().foregroundStyle(NotchPalette.secondary)
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
 struct NotchBadge: View {
     let title: String
     var body: some View {

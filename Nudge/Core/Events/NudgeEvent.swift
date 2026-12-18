@@ -41,6 +41,8 @@ struct NudgeEvent: Equatable, Sendable {
     var interaction: PendingInteraction? = nil
     var provider: AgentProvider = .codex
     var hostHint: String? = nil
+    /// Host-reported custom title; never part of the dedupe identity.
+    var sessionTitle: String? = nil
 
     var semanticKey: String {
         let identity: [String]

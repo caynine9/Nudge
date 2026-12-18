@@ -150,6 +150,8 @@ struct ActivitySnapshot: Equatable, Sendable {
     let pendingInteractionOverflowed: Bool
     let provider: AgentProvider
     let hostHint: String?
+    /// Host-reported custom title (Claude hook `session_title`); a lower-priority hint.
+    let titleHint: String?
 
     var pendingInteraction: PendingInteraction? { pendingInteractions.first }
 
@@ -157,7 +159,7 @@ struct ActivitySnapshot: Equatable, Sendable {
          currentTool: ToolActivity?, activityLabel: String, detail: String, observedAt: Date = Date(),
          turnStartedAt: Date? = nil, pendingInteractions: [PendingInteraction] = [],
          pendingInteractionOverflowed: Bool = false,
-         provider: AgentProvider = .codex, hostHint: String? = nil) {
+         provider: AgentProvider = .codex, hostHint: String? = nil, titleHint: String? = nil) {
         self.sessionID = sessionID
         self.turnID = turnID
         self.projectLabel = projectLabel
@@ -171,6 +173,7 @@ struct ActivitySnapshot: Equatable, Sendable {
         self.pendingInteractionOverflowed = pendingInteractionOverflowed
         self.provider = provider
         self.hostHint = hostHint
+        self.titleHint = titleHint
     }
 
     static let empty = Self(

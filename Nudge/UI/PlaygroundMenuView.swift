@@ -73,7 +73,8 @@ struct PlaygroundMenuView: View {
             }
         }
 
-        Menu("Codex hooks") {
+        Menu("Integrations") {
+        Menu("Codex") {
             Picker("Host configuration", selection: $appState.integrationHost) {
                 ForEach(CodexHost.allCases) { host in Text(host.title).tag(host) }
             }
@@ -101,7 +102,7 @@ struct PlaygroundMenuView: View {
             Button("Remove Nudge hooks from selected config") { appState.removeCodexHooks() }
         }
 
-        Menu("Claude Code hooks") {
+        Menu("Claude Code") {
             let target = appState.claudeConfigurationTarget()
             Text("\(target.confidence): \(target.file.path)")
                 .font(.caption)
@@ -112,7 +113,15 @@ struct PlaygroundMenuView: View {
                 .font(.caption)
             Text("Listener: \(appState.socketStatus)")
                 .font(.caption)
+            Text(appState.claudeHookObservationStatus)
+                .font(.caption)
             Text(appState.integrationStatus)
+                .font(.caption)
+            Toggle("Show Claude chat names", isOn: Binding(
+                get: { appState.readsClaudeTitles },
+                set: { appState.setReadsClaudeTitles($0) }
+            ))
+            Text("Reads only title fields from Claude's local session records. Off: names come from /rename only.")
                 .font(.caption)
             Button("Choose configuration folder…") { appState.chooseClaudeConfigurationFolder() }
             if target.confidence == "user-selected" {
@@ -120,6 +129,7 @@ struct PlaygroundMenuView: View {
             }
             Button("Install or refresh Claude Code hooks") { appState.installClaudeHooks() }
             Button("Remove Nudge hooks from Claude settings") { appState.removeClaudeHooks() }
+        }
         }
 
         Button(appState.wantsPanelVisible ? "Hide overlay" : "Show overlay") {

@@ -24,6 +24,11 @@ final class AppState: ObservableObject {
     @Published private(set) var socketStatus = "Starting local event listener…"
     @Published private(set) var lastEventAt: Date?
     @Published private(set) var observedHookEvents: Set<CodexHookEvent> = []
+    @Published private(set) var observedClaudeHookEvents: Set<CodexHookEvent> = []
+    /// Reading Claude's own session records for chat names is on by default and can be turned off.
+    @Published private(set) var readsClaudeTitles: Bool =
+        (UserDefaults.standard.object(forKey: "readClaudeSessionTitles") as? Bool) ?? true
+    private var sessionTitleSources: [String: SessionTitleSource] = [:]
     @Published private(set) var activeSessions: [ActivitySnapshot] = []
     @Published private(set) var sessionTitles: [String: String] = [:]
     @Published private(set) var codexUsage: CodexUsageSnapshot?
@@ -116,7 +121,8 @@ final class AppState: ObservableObject {
         ))
     }
 
-    func updateLiveSnapshot(_ snapshot: ActivityMonitorSnapshot, observedEvent: CodexHookEvent? = nil) {
+    func updateLiveSnapshot(_ snapshot: ActivityMonitorSnapshot, observedEvent: CodexHookEvent? = nil,
+                            observedProvider: AgentProvider = .codex) {
         latestLiveSnapshot = snapshot
         activeSessions = snapshot.activeSessions
         let pendingPermissionIDs = Set(snapshot.activeSessions.flatMap(\.pendingInteractions)
@@ -124,7 +130,15 @@ final class AppState: ObservableObject {
         permissionActionStatuses = permissionActionStatuses.filter { pendingPermissionIDs.contains($0.key) }
         permissionActionRequests = permissionActionRequests.filter { pendingPermissionIDs.contains($0.key) }
         sessionTitles = sessionTitles.filter { id, _ in snapshot.activeSessions.contains { $0.sessionID == id } }
-        if let observedEvent { observedHookEvents.insert(observedEvent) }
+        sessionTitleSources = sessionTitleSources.filter { id, _ in sessionTitles[id] != nil }
+        if let observedEvent {
+            if observedProvider == .claude { observedClaudeHookEvents.insert(observedEvent) }
+            else { observedHookEvents.insert(observedEvent) }
+        }
+        // A custom title reported by Claude's own hook is the highest-priority Claude title.
+        for session in snapshot.activeSessions where session.provider == .claude {
+            if let hint = session.titleHint { setSessionTitle(hint, for: session.sessionID, source: .hook) }
+        }
         if let selectedLiveSessionID,
            !snapshot.activeSessions.contains(where: { $0.sessionID == selectedLiveSessionID }) {
             self.selectedLiveSessionID = nil
@@ -160,11 +174,32 @@ final class AppState: ObservableObject {
         if !isDemoMode { dispatch(.snapshotChanged(presentationSnapshot(from: latestLiveSnapshot))) }
     }
 
-    func setSessionTitle(_ title: String, for sessionID: String) {
-        guard activeSessions.contains(where: { $0.sessionID == sessionID }),
-              sessionTitles[sessionID] != title else { return }
+    /// A title replaces the current one only from an equal or higher-priority source.
+    func setSessionTitle(_ title: String, for sessionID: String, source: SessionTitleSource = .codex) {
+        guard activeSessions.contains(where: { $0.sessionID == sessionID }) else { return }
+        if let existing = sessionTitleSources[sessionID], source > existing { return }
+        sessionTitleSources[sessionID] = source
+        guard sessionTitles[sessionID] != title else { return }
         sessionTitles[sessionID] = title
     }
+
+    func setReadsClaudeTitles(_ enabled: Bool) {
+        guard readsClaudeTitles != enabled else { return }
+        readsClaudeTitles = enabled
+        UserDefaults.standard.set(enabled, forKey: "readClaudeSessionTitles")
+        if !enabled {
+            // Drop file-derived titles; the hook's own custom title stays.
+            for (id, source) in sessionTitleSources where source == .desktop || source == .transcript {
+                sessionTitles[id] = nil
+                sessionTitleSources[id] = nil
+            }
+            for session in activeSessions where session.provider == .claude {
+                if let hint = session.titleHint { setSessionTitle(hint, for: session.sessionID, source: .hook) }
+            }
+        }
+    }
+
+    func claudeHomeForMetadata() -> URL { claudeConfigurationTarget().home }
 
     func configureCodexMetadataReader(_ reader: CodexThreadMetadataReader) {
         codexMetadataReader = reader
@@ -427,6 +462,13 @@ final class AppState: ObservableObject {
         guard let lastEventAt else { return "No hook observed yet; trust and host coverage are unverified." }
         let observed = CodexHookEvent.allCases.filter(observedHookEvents.contains).map(\.rawValue).joined(separator: ", ")
         return "Observed hooks: \(observed). Last event at \(lastEventAt.formatted(date: .omitted, time: .shortened)); host coverage is unverified."
+    }
+    var claudeHookObservationStatus: String {
+        guard !observedClaudeHookEvents.isEmpty else {
+            return "No Claude hook observed yet. Trust the workspace in Claude and restart running sessions."
+        }
+        let observed = CodexHookEvent.allCases.filter(observedClaudeHookEvents.contains).map(\.rawValue).joined(separator: ", ")
+        return "Observed Claude hooks: \(observed)."
     }
     var toolObservationStatus: String {
         observedHookEvents.contains(.preToolUse)

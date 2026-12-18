@@ -42,6 +42,9 @@ struct WireEnvelope: Codable, Equatable, Sendable {
     let toolName: String?
     let interaction: WireInteraction?
     let hostHint: String?
+    /// Custom session title the host reported (Claude only). Bounded and control-free.
+    let sessionTitle: String?
+    static let maximumTitleBytes = 120
 
     static let allowedHostHints: Set<String> = [
         "claude-desktop", "terminal-apple", "terminal-iterm", "terminal-ghostty", "terminal-warp", "vscode"
@@ -61,11 +64,13 @@ struct WireEnvelope: Codable, Equatable, Sendable {
         case toolCallID = "tool_call_id"
         case tool, toolName = "tool_name", interaction
         case hostHint = "host_hint"
+        case sessionTitle = "session_title"
     }
 
     init(schemaVersion: Int, source: String, event: CodexHookEvent, sessionID: String, turnID: String?,
          observedAtMilliseconds: Int64, projectLabel: String?, toolCallID: String?, tool: ToolActivity?,
-         toolName: String? = nil, interaction: WireInteraction? = nil, hostHint: String? = nil) {
+         toolName: String? = nil, interaction: WireInteraction? = nil, hostHint: String? = nil,
+         sessionTitle: String? = nil) {
         self.schemaVersion = schemaVersion
         self.source = source
         self.event = event
@@ -78,13 +83,14 @@ struct WireEnvelope: Codable, Equatable, Sendable {
         self.toolName = toolName
         self.interaction = interaction
         self.hostHint = hostHint
+        self.sessionTitle = sessionTitle
     }
 
     init(from decoder: Decoder) throws {
         let dynamic = try decoder.container(keyedBy: JSONDynamicCodingKey.self)
         let allowed: Set<String> = ["schema_version", "source", "event", "session_id", "turn_id",
                                     "observed_at_ms", "project_label", "tool_call_id", "tool",
-                                    "tool_name", "interaction", "host_hint"]
+                                    "tool_name", "interaction", "host_hint", "session_title"]
         guard Set(dynamic.allKeys.map(\.stringValue)).isSubset(of: allowed) else {
             throw WireError.malformedPayload
         }
@@ -101,6 +107,7 @@ struct WireEnvelope: Codable, Equatable, Sendable {
         toolName = try container.decodeIfPresent(String.self, forKey: .toolName)
         interaction = try container.decodeIfPresent(WireInteraction.self, forKey: .interaction)
         hostHint = try container.decodeIfPresent(String.self, forKey: .hostHint)
+        sessionTitle = try container.decodeIfPresent(String.self, forKey: .sessionTitle)
     }
 
     func validate() throws {
@@ -111,8 +118,14 @@ struct WireEnvelope: Codable, Equatable, Sendable {
             guard [Self.legacyVersion, Self.previousVersion, Self.currentVersion].contains(schemaVersion) else {
                 throw WireError.unsupportedVersion
             }
-            guard CodexHookEvent.codexInstallable.contains(event), hostHint == nil else {
+            guard CodexHookEvent.codexInstallable.contains(event), hostHint == nil, sessionTitle == nil else {
                 throw WireError.invalidEvent
+            }
+        }
+        if let sessionTitle {
+            guard !sessionTitle.isEmpty, sessionTitle.utf8.count <= Self.maximumTitleBytes,
+                  !sessionTitle.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {
+                throw WireError.malformedPayload
             }
         }
         if let hostHint {

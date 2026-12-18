@@ -7,6 +7,7 @@ struct CodexSessionState: Equatable, Sendable {
     var metadataUpdatedAt: Date? = nil
     var provider: AgentProvider = .codex
     var hostHint: String? = nil
+    var sessionTitle: String? = nil
     var phase: SessionPhase
     var activeTools: [String: ToolActivity]
     var activeToolNames: [String: String] = [:]
@@ -73,7 +74,8 @@ struct CodexSessionState: Equatable, Sendable {
             pendingInteractions: pendingInteractions,
             pendingInteractionOverflowed: pendingInteractionOverflowed,
             provider: provider,
-            hostHint: hostHint
+            hostHint: hostHint,
+            titleHint: sessionTitle
         )
     }
 
@@ -110,6 +112,7 @@ struct SessionReducer {
             metadataUpdatedAt: nil,
             provider: event.provider,
             hostHint: event.hostHint,
+            sessionTitle: event.sessionTitle,
             phase: .discovered,
             activeTools: [:],
             activeToolNames: [:],
@@ -128,6 +131,7 @@ struct SessionReducer {
         var result = Result(session: session)
         if let enriched = enrichMetadata(session, event: event) { session = enriched }
         if let hint = event.hostHint, session.hostHint != hint { session.hostHint = hint }
+        if let title = event.sessionTitle, session.sessionTitle != title { session.sessionTitle = title }
         result.session = session
 
         // An idle notice is weak evidence. It only closes a turn that is quietly

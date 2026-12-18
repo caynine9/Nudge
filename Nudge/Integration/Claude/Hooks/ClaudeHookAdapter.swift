@@ -117,10 +117,26 @@ struct ClaudeHookAdapter {
             tool: tool,
             toolName: toolName,
             interaction: interaction,
-            hostHint: Self.hostHint(environment: environment)
+            hostHint: Self.hostHint(environment: environment),
+            sessionTitle: Self.sessionTitle(object["session_title"])
         )
         try envelope.validate()
         return envelope
+    }
+
+    /// Only the custom title (`--name`, `/rename`) arrives on hooks. Longer titles are trimmed to
+    /// the wire limit on a character boundary rather than dropped.
+    static func sessionTitle(_ value: Any?) -> String? {
+        guard let raw = value as? String else { return nil }
+        let cleaned = String(String.UnicodeScalarView(raw.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }))
+            .trimmingCharacters(in: .whitespaces)
+        guard !cleaned.isEmpty else { return nil }
+        var result = ""
+        for character in cleaned {
+            if (result + String(character)).utf8.count > WireEnvelope.maximumTitleBytes { break }
+            result.append(character)
+        }
+        return result.isEmpty ? nil : result
     }
 
     /// A coarse, whitelisted guess at where the session runs. Both variables are undocumented

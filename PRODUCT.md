@@ -26,7 +26,7 @@ M1 has a local lifecycle-hook event spine, ordered active-session snapshots, hel
 
 ## Brand Commitments
 
-Name Nudge, original mascot Nudgie. User explicitly selected the five attached Vibe Island-style state screenshots as visual direction and requires black in both light and dark system appearances. Retain one focused context in compact modes; expanded may show active Codex sessions in direct rows, with no quota dashboard or multi-provider fleet. Do not copy external mascot artwork or GPL implementation.
+Name Nudge, original mascot Nudgie. User explicitly selected the five attached Vibe Island-style state screenshots as visual direction and requires black in both light and dark system appearances. Retain one focused context in compact modes; expanded may show active Codex and Claude Code sessions in direct rows, each marked by a small provider glyph and showing the chat name when known. Codex and Claude are the only providers; the usage strip is a compact glance at plan limits, not a quota dashboard or fleet view. Do not copy external mascot artwork or GPL implementation.
 
 ## Evidence on Hand
 

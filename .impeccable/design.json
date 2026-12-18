@@ -318,7 +318,7 @@
     "donts": [
       "Don't switch the shell to a light surface in Light appearance.",
       "Don't move the expanded notched panel below the menu bar or add a narrow neck above its content.",
-      "Don't expand the focused surface into a provider fleet, quota dashboard, or session browser.",
+      "Don't expand the focused surface into a provider fleet, quota dashboard, or session browser. Codex and Claude Code are the only providers; usage stays a compact two-window glance per provider.",
       "Don't represent demo permission actions or question choices as decisions sent to Codex.",
       "Don't treat the short interaction receipt as task completion or promise exact session/tab routing.",
       "Don't copy external mascot artwork or introduce a permanent idle animation."

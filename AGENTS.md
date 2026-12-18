@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Panduan ini digunakan oleh Codex / Claude Code / agent AI saat bekerja di repository **Nudge** — companion native macOS yang menampilkan aktivitas Codex melalui notch. Struktur panduan diadaptasi dari repository `invoice.swift`; aturan produk, arsitektur, fase, dan pengujian seluruhnya disesuaikan untuk Nudge.
+Panduan ini digunakan oleh Codex / Claude Code / agent AI saat bekerja di repository **Nudge** — companion native macOS yang menampilkan aktivitas Codex dan Claude Code melalui notch (Claude Code ditambahkan sebagai provider kedua atas instruksi eksplisit pengguna; lihat `docs/Nudge-Claude-Code-Implementation-Plan.md` dan `docs/Nudge-Claude-Context-Implementation-Plan.md`; provider lain tetap di luar scope). Struktur panduan diadaptasi dari repository `invoice.swift`; aturan produk, arsitektur, fase, dan pengujian seluruhnya disesuaikan untuk Nudge.
 
 **Dokumen sumber kebenaran:** [`docs/Nudge-Project-Brief.md`](docs/Nudge-Project-Brief.md). Instruksi eksplisit pengguna menjadi prioritas. Jika panduan ini bertabrakan dengan project brief, ikuti project brief lalu perbaiki panduan ini.
 

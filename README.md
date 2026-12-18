@@ -5,7 +5,7 @@
 <h1 align="center">Nudge</h1>
 
 <p align="center">
-  A little companion for your Mac. A gentle nudge when Codex needs you.
+  A little companion for your Mac. A gentle nudge when Codex or Claude Code needs you.
 </p>
 
 <p align="center">
@@ -21,7 +21,7 @@
   <a href="https://github.com/caynine9/Nudge/issues">Report an issue</a>
 </p>
 
-Nudge brings Codex activity to your Mac's notch. Switch to another app while Codex works, keep an eye on progress, and come back when something needs your attention. Meet **Nudgie**, the little blue mascot keeping you company.
+Nudge brings Codex and Claude Code activity to your Mac's notch. Switch to another app while Codex works, keep an eye on progress, and come back when something needs your attention. Meet **Nudgie**, the little blue mascot keeping you company.
 
 - **Progress at a glance.** See the project, work status, and current tool activity.
 - **A heads-up when it matters.** Notice questions, permission requests, completion, and interruptions.
@@ -45,9 +45,9 @@ Current personal builds use an ad-hoc signature and aren't notarized, so macOS m
 
 Nudge uses local **hooks**: small event handlers that tell it when Codex activity changes.
 
-> **Claude Code (experimental):** open **Claude Code hooks** in the menu to register Nudge's hooks in `~/.claude/settings.json`. Nudge only mirrors activity; decisions stay in Claude. Claude runs hooks only after you trust the workspace, so restart running sessions after installing. Live Desktop/CLI verification is still pending.
+> **Claude Code (experimental):** open **Integrations ▸ Claude Code** in the menu to register Nudge's hooks in `~/.claude/settings.json`. Nudge only mirrors activity; decisions stay in Claude. Claude runs hooks only after you trust the workspace, so restart running sessions after installing. Chat names come from `/rename`, Claude Desktop, or Claude's local session records (**Show Claude chat names** turns the file reads off). **Show Claude usage in Nudge…** is optional: it sets Nudge as Claude's `statusLine` to read the 5-hour and weekly limits (Pro/Max plans), keeps running any status line you already have, and **Stop showing Claude usage…** restores it. Live Desktop/CLI verification is still pending.
 
-1. Open **Codex hooks** in Nudge's menu and choose **Host configuration**: Desktop or CLI.
+1. Open **Integrations ▸ Codex** in Nudge's menu and choose **Host configuration**: Desktop or CLI.
 2. Check the configuration path. For a custom folder or `CODEX_HOME`, use **Choose configuration folder…**. Desktop and CLI may use different locations.
 3. Select **Install or refresh hooks** and confirm the installation.
 4. Review and trust Nudge's hooks in Codex as required by your host. Turn off **Demo playground** if enabled, then start or resume a local thread.

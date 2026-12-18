@@ -1,6 +1,6 @@
 # Nudge — Claude Context & Provider-Neutral Display: Implementation Plan
 
-Tanggal: **18 Desember 2026**. Status: **Fase A selesai dan diverifikasi developer (commit 384de7a). Fase B diimplementasikan (build + 111 test hermetic lulus; verifikasi manual pending, belum di-commit). Fase C belum dikerjakan.** Lanjutan dari [`Nudge-Claude-Code-Implementation-Plan.md`](Nudge-Claude-Code-Implementation-Plan.md) (commit `b9969cb`).
+Tanggal: **18 Desember 2026**. Status: **Fase A (384de7a) dan Fase B (6938b12) selesai; Fase C (dokumen) selesai. Verifikasi manual Fase B oleh developer dilaporkan lulus.** Lanjutan dari [`Nudge-Claude-Code-Implementation-Plan.md`](Nudge-Claude-Code-Implementation-Plan.md) (commit `b9969cb`).
 
 Acuan desain: `PRODUCT.md`, `DESIGN.md`, `.impeccable/design.json`, dan `.impeccable/surfaces/nudge-ui-notchrootview-swift.md` (Impeccable). Ketiganya masih menulis "Codex only, no multi-provider fleet, no quota dashboard"; plan ini mengubah arah tersebut atas instruksi eksplisit pengguna, jadi dokumen Impeccable ikut diperbarui (Fase C).
 
